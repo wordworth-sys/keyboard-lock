@@ -76,7 +76,7 @@ namespace KeyboardLock.Alu
                     EndSliderDrag(false);
 
                 float target = value == AluPanelState.Locked ? 1f : 0f;
-                animator.AnimateTo(AluAnimator.ChannelSlider, target, 180, AluEase.EaseOutBack);
+                animator.AnimateTo(AluAnimator.ChannelSlider, target, 180, AluEase.EaseOutCubic);
                 UpdateBreathTimer();
                 Invalidate();
             }
@@ -196,7 +196,8 @@ namespace KeyboardLock.Alu
             {
                 float position = renderer.SliderPosition;
                 int moved = Math.Abs(e.X - dragStartX);
-                EndSliderDrag(true);
+                // 先只结束拖拽，不预先回弹；是否翻转/回弹由下面唯一分支决定，避免两次反向动画。
+                EndSliderDrag(false);
 
                 if (moved < 4)
                 {
@@ -214,7 +215,7 @@ namespace KeyboardLock.Alu
                 else
                 {
                     animator.AnimateTo(AluAnimator.ChannelSlider,
-                        wantLocked ? 1f : 0f, 180, AluEase.EaseOutBack);
+                        wantLocked ? 1f : 0f, 180, AluEase.EaseOutCubic);
                 }
                 return;
             }
@@ -265,7 +266,7 @@ namespace KeyboardLock.Alu
             if (scheduleSnap)
             {
                 float target = state == AluPanelState.Locked ? 1f : 0f;
-                animator.AnimateTo(AluAnimator.ChannelSlider, target, 180, AluEase.EaseOutBack);
+                animator.AnimateTo(AluAnimator.ChannelSlider, target, 180, AluEase.EaseOutCubic);
             }
         }
 
@@ -278,12 +279,29 @@ namespace KeyboardLock.Alu
 
         private void OnAnimatorFrame()
         {
-            renderer.SliderPosition = animator.GetValue(AluAnimator.ChannelSlider);
-            renderer.HoverMain = animator.GetValue(AluAnimator.ChannelHoverMain);
-            renderer.PressMain = animator.GetValue(AluAnimator.ChannelPressMain);
-            renderer.HoverMinimize = animator.GetValue(AluAnimator.ChannelHoverMinimize);
-            renderer.HoverClose = animator.GetValue(AluAnimator.ChannelHoverClose);
-            Invalidate();
+            float slider = animator.GetValue(AluAnimator.ChannelSlider);
+            float hoverMain = animator.GetValue(AluAnimator.ChannelHoverMain);
+            float pressMain = animator.GetValue(AluAnimator.ChannelPressMain);
+            float hoverMinimize = animator.GetValue(AluAnimator.ChannelHoverMinimize);
+            float hoverClose = animator.GetValue(AluAnimator.ChannelHoverClose);
+
+            bool sliderChanged = slider != renderer.SliderPosition;
+            bool mainChanged = hoverMain != renderer.HoverMain || pressMain != renderer.PressMain;
+            bool windowKeysChanged = hoverMinimize != renderer.HoverMinimize || hoverClose != renderer.HoverClose;
+
+            renderer.SliderPosition = slider;
+            renderer.HoverMain = hoverMain;
+            renderer.PressMain = pressMain;
+            renderer.HoverMinimize = hoverMinimize;
+            renderer.HoverClose = hoverClose;
+
+            // 只失效本次真正变化的动态区域，避免 120fps 动画期间无条件整板重绘。
+            if (sliderChanged)
+                Invalidate(renderer.SliderBounds);
+            if (mainChanged)
+                Invalidate(renderer.MainButtonBounds);
+            if (windowKeysChanged)
+                Invalidate(renderer.WindowControlsBounds);
         }
 
         private void OnBreathTick(object sender, EventArgs e)
@@ -316,9 +334,11 @@ namespace KeyboardLock.Alu
 
             if (!Visible)
             {
+                // 隐藏入托盘：把所有活动补间收敛到终值并立刻停表（归还 timeEndPeriod(1)），
+                // 再释放大块静态位图；再次显示时在首帧按需重建。
                 breathTimer.Stop();
-                animator.SetImmediate(AluAnimator.ChannelLedBreath, 0f);
-                // 藏入托盘：立刻释放大块静态位图；再次显示时在首帧按需重建。
+                animator.SnapToTargets();
+                renderer.LedBreath = 0f;
                 renderer.ReleaseStaticCache();
             }
             else

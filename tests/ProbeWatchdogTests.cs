@@ -21,6 +21,7 @@ internal static class ProbeWatchdogTests
             Case("H9 仅 VK_F24 + 专属魔数才被识别为探针", TestProbePacketDetection),
             Case("H10 一次失联只计一次，结算后不会重复判故障", TestFaultSettlesOnce),
             Case("H11 SendInput 未插入时取消在途探针，不计失联，且可立即重发", TestCancelPending),
+            Case("H12 LLKHF_INJECTED 软件注入键归为 Virtual，不走物理扫描码兜底", TestInjectedClassification),
         };
 
         foreach (var t in tests)
@@ -128,6 +129,16 @@ internal static class ProbeWatchdogTests
         Check(!w.Evaluate(2000), "cancelled probe must not fault");
         Check(w.FaultCount == 0, "cancel must not count a fault");
         Check(w.OnProbeSent(2100), "a new probe must be accepted after cancel");
+    }
+
+    private static void TestInjectedClassification()
+    {
+        Check(KeyboardHook.ResolveEventKind(0x10, 0x41, 0x1E, false) == LockPolicy.RawKeyboardKind.Virtual,
+            "injected keydown must be Virtual");
+        Check(KeyboardHook.ResolveEventKind(0x10 | 0x80, 0x41, 0x1E, true) == LockPolicy.RawKeyboardKind.Virtual,
+            "injected keyup must be Virtual");
+        Check(KeyboardHook.ResolveEventKind(0x00, 0x41, 0x1E, false) == LockPolicy.RawKeyboardKind.Unknown,
+            "non-injected key without raw event must stay Unknown");
     }
 
     private static void TestFaultSettlesOnce()

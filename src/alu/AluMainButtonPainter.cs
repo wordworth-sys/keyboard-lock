@@ -126,23 +126,33 @@ namespace KeyboardLock.Alu
 
             AluSurface.FillRoundedVerticalGradient(g, button, radius, stops, positions);
 
-            // 顶部漫反射高光：椭圆上半截用矩形裁剪挡在键帽顶边内（直边，圆角不受影响）。
-            GraphicsState stateSaved = g.Save();
-            try
+            // 顶部漫反射高光：先画到与键帽等大的离屏图层，再沿圆角路径用 TextureBrush 贴入。
+            // FillPath 走亚像素抗锯齿，左右圆角外不会再因矩形裁剪漏出微弱高光。
+            int layerWidth = Math.Max(1, (int)Math.Ceiling(button.Width));
+            int layerHeight = Math.Max(1, (int)Math.Ceiling(button.Height));
+            using (Bitmap highlightLayer = new Bitmap(layerWidth, layerHeight, PixelFormat.Format32bppPArgb))
             {
-                g.SetClip(new RectangleF(button.X, button.Y, button.Width, button.Height), CombineMode.Intersect);
-                AluSurface.FillRadialHighlight(
-                    g,
-                    button.Left + button.Width / 2f,
-                    button.Top,
-                    button.Width * (locked ? 0.9f : 0.8f),
-                    button.Height,
-                    locked ? AluPalette.MainKeyLockedGlow : Color.White,
-                    locked ? LockedHighlightOuter : NormalHighlightOuter);
-            }
-            finally
-            {
-                g.Restore(stateSaved);
+                using (Graphics lg = Graphics.FromImage(highlightLayer))
+                {
+                    lg.SmoothingMode = SmoothingMode.AntiAlias;
+                    lg.PixelOffsetMode = PixelOffsetMode.HighQuality;
+                    lg.Clear(Color.Transparent);
+                    AluSurface.FillRadialHighlight(
+                        lg,
+                        button.Width / 2f,
+                        0f,
+                        button.Width * (locked ? 0.9f : 0.8f),
+                        button.Height,
+                        locked ? AluPalette.MainKeyLockedGlow : Color.White,
+                        locked ? LockedHighlightOuter : NormalHighlightOuter);
+                }
+
+                using (GraphicsPath path = AluSurface.RoundedPath(button, radius))
+                using (TextureBrush brush = new TextureBrush(highlightLayer))
+                {
+                    brush.TranslateTransform(button.Left, button.Top);
+                    g.FillPath(brush, path);
+                }
             }
 
             AluSurface.DrawInnerTopLight(g, button, radius,

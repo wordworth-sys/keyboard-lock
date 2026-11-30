@@ -342,21 +342,24 @@ internal static class RawDeviceManager
         keyboardType = 0;
         keyboardSubType = 0;
 
-        // RID_DEVICE_INFO: dwType @0, union @4；键盘分支 Type @4、SubType @8。
-        // 申请 64 字节足够容纳所有分支，避免依赖 x86/x64 结构体对齐。
-        IntPtr buffer = Marshal.AllocHGlobal(64);
+        // RID_DEVICE_INFO 真实布局（Win32）：
+        //   cbSize @0 (DWORD) = 32、dwType @4、keyboard.dwType @8、keyboard.dwSubType @12。
+        // 旧实现只读 offset 4/8，会把 dwType 当键盘类型、把键盘类型当子类型。
+        const int RidDeviceInfoSize = 32;
+        IntPtr buffer = Marshal.AllocHGlobal(RidDeviceInfoSize);
         try
         {
-            for (int i = 0; i < 16; i++)
+            for (int i = 0; i < RidDeviceInfoSize / 4; i++)
                 Marshal.WriteInt32(buffer, i * 4, 0);
+            Marshal.WriteInt32(buffer, 0, RidDeviceInfoSize); // cbSize
 
-            uint size = 64;
+            uint size = RidDeviceInfoSize;
             uint written = GetRawInputDeviceInfoW(device, RIDI_DEVICEINFO, buffer, ref size);
-            if (written == unchecked((uint)-1))
+            if (written == unchecked((uint)-1) || written < RidDeviceInfoSize)
                 return;
 
-            keyboardType = Marshal.ReadInt32(buffer, 4);
-            keyboardSubType = Marshal.ReadInt32(buffer, 8);
+            keyboardType = Marshal.ReadInt32(buffer, 8);
+            keyboardSubType = Marshal.ReadInt32(buffer, 12);
         }
         finally
         {
@@ -481,8 +484,11 @@ internal sealed class RawEventRing
             if (slot.Sequence == 0 || slot.IsUp != isUp)
                 continue;
 
-            uint age = unchecked(now - slot.TimestampMs);
-            if (age > windowMs)
+            // 有符号差值：允许 Raw Input 与钩子时间戳有 ±window 的微小正负偏移，
+            // 同时天然免疫 49.7 天回绕（uint 差值转 int 后仍落在 [-window, window]）。
+            int window = (int)windowMs;
+            int diff = unchecked((int)(now - slot.TimestampMs));
+            if (diff < -window || diff > window)
                 continue;
 
             bool scanMatches = scan == 0 || slot.MakeCode == scan;

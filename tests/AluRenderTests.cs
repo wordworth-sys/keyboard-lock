@@ -30,9 +30,11 @@ internal static class AluRenderTests
             Case("T4 主键槽/窗口键槽/滑块槽/键帽井口四角无方角溢出", TestRoundedCornerNoSpill),
             Case("T5 局部重绘（悬停/按下/滑块/呼吸）与全量重绘逐像素零差异", TestPartialRepaintConsistency),
             Case("T6 100%/150% DPI 几何等比与命中测试（含滑块轨）", TestHighDpiAndHitTesting),
+            Case("T7 主键左右圆角外侧零高光溢出（100% / 150%）", TestMainKeyCornerNoGlow),
             Case("E1 缓动曲线边界与单调性：f(0)=0、f(1)=1、EaseOutCubic 单调递增", TestEasingCurves),
             Case("E2 AluTween 按时间戳精确求值并在终点收敛", TestTweenEvaluation),
             Case("E3 AluAnimator 通道动画收敛后 IsAnimating == false，零时长立即到位", TestAnimatorSettles),
+            Case("E4 SnapToTargets 隐藏收尾：通道收敛终值、停表且 IsAnimating == false", TestAnimatorSnap),
             Case("O1 OSD 展开胶囊 100%：四角透明、边缘半透明过渡、内部不透明", TestOsdExpandedAlpha),
             Case("O2 OSD 迷你胶囊 150%：尺寸等比、四角透明、锁定态宝石红 LED", TestOsdMiniHighDpi),
             Case("O3 OSD 未锁定绿色 LED、按钮命中区完全落在胶囊内", TestOsdUnlockedLedAndHitArea),
@@ -316,6 +318,52 @@ internal static class AluRenderTests
             Check(!r.IsInteractive(AluHitTarget.SliderBay), "SliderBay must be disabled when Unavailable");
             Check(r.IsInteractive(AluHitTarget.CloseToTray), "CloseToTray must stay interactive when Unavailable");
         }
+    }
+
+    private static void TestAnimatorSnap()
+    {
+        using (AluAnimator animator = new AluAnimator())
+        {
+            animator.AnimateToAt(AluAnimator.ChannelSlider, 1f, 1000, AluEase.EaseOutCubic, 0);
+            Check(animator.IsClockRunning, "animating channel must start the 8ms clock");
+            animator.TickAt(100);
+            Check(animator.IsAnimating, "tween must still be active mid-flight");
+
+            animator.SnapToTargets();
+            Check(!animator.IsAnimating, "snap must finish all tweens");
+            Check(!animator.IsClockRunning, "snap must stop the timer and timeEndPeriod(1)");
+            Check(Math.Abs(animator.GetValue(AluAnimator.ChannelSlider) - 1f) < 0.001f,
+                "snap must converge to the target value");
+        }
+    }
+
+    private static void TestMainKeyCornerNoGlow()
+    {
+        Size size100 = new Size(400, 264);
+        using (Bitmap bmp = RenderPanel(size100, AluPanelState.Locked))
+        {
+            AluMetrics m = AluMetrics.FromSize(size100);
+            CheckMainKeyCorners(bmp, m, "100%");
+        }
+
+        Size size150 = new Size(600, 396);
+        using (Bitmap bmp = RenderPanel(size150, AluPanelState.Locked))
+        {
+            AluMetrics m = AluMetrics.FromSize(size150);
+            CheckMainKeyCorners(bmp, m, "150%");
+        }
+    }
+
+    private static void CheckMainKeyCorners(Bitmap bmp, AluMetrics m, string label)
+    {
+        int y = (int)Math.Round(m.MainButton.Top + 1f * m.Scale);
+        int xLeft = (int)Math.Round(m.MainButton.Left + 1f * m.Scale);
+        int xRight = (int)Math.Round(m.MainButton.Right - 1f * m.Scale);
+
+        Color left = bmp.GetPixel(xLeft, y);
+        Color right = bmp.GetPixel(xRight, y);
+        Check(left.G < 180 && right.G < 180,
+            label + " main-key rounded corner leaked highlight: L=" + Fmt(left) + " R=" + Fmt(right));
     }
 
     private static void TestEasingCurves()

@@ -31,7 +31,7 @@ v3.0 采用早年 Apple Unibody 铝合金 × iOS 6 拟物质感界面，支持�
 
 | 资产 | 说明 |
 |---|---|
-| `KeyboardLock-v3.0.0.zip` | 完整包：解压后是 `KeyboardLock.exe` + `使用说明.txt` |
+| `KeyboardLock-v3.0.1.zip` | 完整包：解压后是 `KeyboardLock.exe` + `使用说明.txt` |
 | `KeyboardLock.exe` | 单独的可执行文件，想直接替换旧版时用这个 |
 
 解压后双击 `KeyboardLock.exe` 即可。需要 Windows 10 / 11；运行时用系统自带的 .NET Framework 4.x（常规系统均已内置），界面由 GDI+ 原生自绘，精简版 / LTSC 系统同样可用。
@@ -179,6 +179,17 @@ dotnet build
 ```
 
 ## 更新日志
+
+**v3.0.1**
+- 修复：`WM_INPUT` 时间戳与 `KBDLLHOOKSTRUCT.time` 混用导致 `BuiltInOnly` 下 Raw Input 匹配几乎全部失效；统一使用 `Environment.TickCount`，并用有符号差值 ±40ms 容忍时钟偏移与 49.7 天回绕
+- 修复：`OnLockStateChanged()` 漏调 `RefreshOsd()`，锁/解时顶部胶囊不刷新
+- 修复：`RID_DEVICE_INFO` 的 `cbSize` 与键盘 Type/SubType 偏移错误（改为 32 / offset 8 / offset 12）
+- 修复：面板动画改为按通道局部失效；隐藏入托盘时所有补间立即收敛终值并停表；滑块松手只在需要回弹时调度动画，并改用 `EaseOutCubic` 消除过冲空帧
+- 修复：OSD 已可见时重复触发也会重新计算跨屏坐标并立即重绘
+- 修复：主键顶部高光改沿圆角路径贴图，消除左右圆角外侧溢出
+- 修复：`LLKHF_INJECTED` 软件注入键归为 `Virtual`，不再被物理扫描码兜底误判为内置
+- 修复：恢复任务管理器关闭正常退出并卸载钩子；窗口 `×` / `Alt+F4` 仍收进托盘
+- 测试：新增时钟负偏移/回绕、注入键归类、隐藏停表、主键圆角高光回归；合计 50/12/12/25/4/15 项
 
 **v3.0.0**
 - 新增：双层键盘分流（智能自动 / 仅锁内置 / 全部 / 仅锁外接），Raw Input + CfgMgr 祖先链识别内置 / 外接 / 虚拟键盘；两块键盘同键独立配对

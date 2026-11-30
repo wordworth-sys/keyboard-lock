@@ -754,6 +754,7 @@ public class KeyboardLockForm : Form
         }
 
         UpdatePanelState();
+        RefreshOsd();
     }
 
     /// <summary>把当前锁定状态同步到自绘面板。</summary>
@@ -791,10 +792,11 @@ public class KeyboardLockForm : Form
 
     protected override void OnFormClosing(FormClosingEventArgs e)
     {
-        // 只有系统关机/应用主动退出才真正结束进程；任务管理器式关闭也按"收进托盘"处理，
-        // 保证关闭窗口不会意外丢掉全局钩子与锁定能力。
+        // 系统关机、任务管理器关闭、应用主动退出都真正结束进程并干净卸载钩子；
+        // 用户点窗口 × / Alt+F4（UserClosing）才收进托盘。
         bool systemShutdown =
             e.CloseReason == CloseReason.WindowsShutDown ||
+            e.CloseReason == CloseReason.TaskManagerClosing ||
             e.CloseReason == CloseReason.ApplicationExitCall;
 
         if (!reallyExit && !systemShutdown)

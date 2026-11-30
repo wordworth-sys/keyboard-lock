@@ -20,6 +20,7 @@ internal static class KeyboardHook
     private const int WH_KEYBOARD_LL = 13;
     private const int HC_ACTION = 0;
     private const int LLKHF_UP = 0x80;
+    private const int LLKHF_INJECTED = 0x10;
 
     private const uint WM_QUIT = 0x0012;
     private const uint WM_TIMER = 0x0113;
@@ -975,21 +976,35 @@ internal static class KeyboardHook
     /// 解析本次按键来源：40ms 环形窗口精确匹配；若 WM_INPUT 比低级钩子晚到，则回退到同扫描码
     /// 最近 120ms 内记录过的设备类别。两者都没有才返回 Unknown（策略按外接放行）。
     /// </summary>
-    private static LockPolicy.RawKeyboardKind ResolveKind(int vk, int scanCode, bool isUp, uint time)
+    private static LockPolicy.RawKeyboardKind ResolveKind(int vk, int scanCode, bool isUp)
     {
+        // Raw Input 事件与钩子回调必须使用同一时钟源：统一取用户态 Environment.TickCount。
+        // KBDLLHOOKSTRUCT.time 是内核更早的时间戳，混用会让 now - ts 变成巨大无符号数。
+        int tick = Environment.TickCount;
+        uint now = unchecked((uint)tick);
+
         LockPolicy.RawKeyboardKind kind;
-        if (rawRing.TryFind(vk, scanCode, isUp, time, RawMatchWindowMs, out kind))
+        if (rawRing.TryFind(vk, scanCode, isUp, now, RawMatchWindowMs, out kind))
             return kind;
 
+        // 兜底同样用同一 tick，并用有符号差值容忍 ±20ms 的微小正负偏移。
         int scan = scanCode & 0xFF;
         if (scan != 0 && lastKindSeen[scan])
         {
-            uint age = unchecked(time - unchecked((uint)lastKindTick[scan]));
-            if (age <= LastKindFallbackMs)
+            int diff = unchecked(tick - lastKindTick[scan]);
+            if (diff >= -LastKindFallbackMs && diff <= LastKindFallbackMs)
                 return lastKindByScan[scan];
         }
 
         return LockPolicy.RawKeyboardKind.Unknown;
+    }
+
+    /// <summary>软件注入的按键直接归为 Virtual，避免被 120ms 物理扫描码兜底误判为内置键盘。</summary>
+    internal static LockPolicy.RawKeyboardKind ResolveEventKind(int flags, int vk, int scanCode, bool isUp)
+    {
+        if ((flags & LLKHF_INJECTED) != 0)
+            return LockPolicy.RawKeyboardKind.Virtual;
+        return ResolveKind(vk, scanCode, isUp);
     }
 
     private static void OnDeviceListChanged()
@@ -1018,6 +1033,7 @@ internal static class KeyboardHook
             int vk = Marshal.ReadInt32(lParam);
             int scanCode = Marshal.ReadInt32(lParam, 4);
             int flags = Marshal.ReadInt32(lParam, 8);
+            bool isUp = (flags & LLKHF_UP) != 0;
             uint time = unchecked((uint)Marshal.ReadInt32(lParam, 12));
             IntPtr extraInfo = Marshal.ReadIntPtr(lParam, ExtendedInfoOffset);
 
@@ -1033,12 +1049,12 @@ internal static class KeyboardHook
             // 先把同一线程消息队列里已到达的 WM_INPUT 排空，才能把本次按键归属到具体键盘。
             // PeekMessage 非阻塞、零分配；没有 Raw Input 时直接跳过。
             DrainRawInput();
-            LockPolicy.RawKeyboardKind kind = ResolveKind(vk, scanCode, (flags & LLKHF_UP) != 0, time);
+            LockPolicy.RawKeyboardKind kind = ResolveEventKind(flags, vk, scanCode, isUp);
 
             int action = filter.Process(
                 vk,
                 scanCode,
-                (flags & LLKHF_UP) != 0,
+                isUp,
                 time,
                 IsLocked,
                 kind,

@@ -201,12 +201,14 @@ internal sealed class AluOsdForm : Form
         autoHideTimer.Interval = durationMs;
         if (!hovering)
             autoHideTimer.Start();
+
+        // 已可见时连续触发（跨副屏、快速锁/解）也必须立刻按新位置/文案重绘。
+        ComposeAndUpdate();
     }
 
     private void SetMode(bool miniMode)
     {
-        if (mini == miniMode)
-            return;
+        // 即使模式未变也要重新计算当前位置：光标可能已移动到另一块不同 DPI 的屏幕。
         mini = miniMode;
         UpdatePlacement();
     }

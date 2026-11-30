@@ -40,6 +40,8 @@ internal static class RawDeviceManagerTests
             Case("R21 环形队列容量 32，旧事件被覆盖后不再命中", TestRingCapacity),
             Case("R22 49.7 天时间戳回绕下 40ms 匹配仍正确", TestRingTickWrap),
             Case("R23 Clear 后队列为空", TestRingClear),
+            Case("R24 Raw Input 时间戳比 now 晚 1~20ms 仍能匹配", TestRingNegativeSkew),
+            Case("R25 49.7 天回绕下正负偏移 ±40ms 边界", TestRingSignedWrap),
         };
 
         foreach (var t in tests)
@@ -239,6 +241,44 @@ internal static class RawDeviceManagerTests
         ring.Push(0x41, 0x1E, false, LockPolicy.RawKeyboardKind.External, uint.MaxValue - 10);
         Check(ring.Find(0x41, 0x1E, false, 20, 40) == LockPolicy.RawKeyboardKind.External, "wrap age = 31ms");
         Check(ring.Find(0x41, 0x1E, false, 40, 40) == LockPolicy.RawKeyboardKind.Unknown, "wrap age = 51ms");
+    }
+
+    private static void TestRingNegativeSkew()
+    {
+        RawEventRing ring = new RawEventRing();
+        ring.Push(0x41, 0x1E, false, LockPolicy.RawKeyboardKind.BuiltIn, 1005);
+        Check(ring.Find(0x41, 0x1E, false, 1000, 40) == LockPolicy.RawKeyboardKind.BuiltIn,
+            "raw event 5ms later than hook must still match");
+
+        ring.Clear();
+        ring.Push(0x41, 0x1E, false, LockPolicy.RawKeyboardKind.External, 1020);
+        Check(ring.Find(0x41, 0x1E, false, 1000, 40) == LockPolicy.RawKeyboardKind.External,
+            "raw event 20ms later than hook must still match");
+
+        ring.Clear();
+        ring.Push(0x41, 0x1E, false, LockPolicy.RawKeyboardKind.External, 1041);
+        Check(ring.Find(0x41, 0x1E, false, 1000, 40) == LockPolicy.RawKeyboardKind.Unknown,
+            "raw event 41ms later must be outside the window");
+    }
+
+    private static void TestRingSignedWrap()
+    {
+        RawEventRing ring = new RawEventRing();
+        ring.Push(0x41, 0x1E, false, LockPolicy.RawKeyboardKind.BuiltIn, 10);
+        Check(ring.Find(0x41, 0x1E, false, uint.MaxValue - 5, 40) == LockPolicy.RawKeyboardKind.BuiltIn,
+            "wrap: event 16ms in the future must match");
+
+        ring.Clear();
+        ring.Push(0x41, 0x1E, false, LockPolicy.RawKeyboardKind.BuiltIn, uint.MaxValue - 10);
+        Check(ring.Find(0x41, 0x1E, false, 20, 40) == LockPolicy.RawKeyboardKind.BuiltIn,
+            "wrap: event 31ms in the past must match");
+
+        ring.Clear();
+        ring.Push(0x41, 0x1E, false, LockPolicy.RawKeyboardKind.External, 100);
+        Check(ring.Find(0x41, 0x1E, false, 60, 40) == LockPolicy.RawKeyboardKind.External,
+            "negative 40ms boundary must match");
+        Check(ring.Find(0x41, 0x1E, false, 59, 40) == LockPolicy.RawKeyboardKind.Unknown,
+            "negative 41ms must be outside the window");
     }
 
     private static void TestRingClear()

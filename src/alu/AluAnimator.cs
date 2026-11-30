@@ -133,6 +133,32 @@ namespace KeyboardLock.Alu
                 StopClock();
         }
 
+        /// <summary>供测试/隐藏收尾使用：当前 8ms 定时器是否仍在运行。</summary>
+        internal bool IsClockRunning
+        {
+            get { return running; }
+        }
+
+        /// <summary>把所有活动通道立即收敛到终值并停表（归还 timeEndPeriod(1)）。窗口隐藏入托盘时调用。</summary>
+        public void SnapToTargets()
+        {
+            if (disposed)
+                return;
+
+            for (int i = 0; i < ChannelCount; i++)
+            {
+                AluTween tween = tweens[i];
+                if (!tween.Active)
+                    continue;
+                tween.Value = tween.To;
+                tween.Active = false;
+                tweens[i] = tween;
+            }
+
+            RaiseFrame();
+            StopClock();
+        }
+
         /// <summary>从当前值平滑过渡到目标值。durationMs &lt;= 0 或系统关闭动画时立即到位。</summary>
         public void AnimateTo(int channel, float target, int durationMs, AluEase ease)
         {

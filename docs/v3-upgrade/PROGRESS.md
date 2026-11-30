@@ -39,6 +39,7 @@
 | **Sprint 4** | `[x] 完成` | 早年苹果拟物 CNC 铝合金 UI 重构 + 视觉多轮精修 | 渲染测试 13/13（含 OSD/DPI）；`--export-png` 导出 20 张全状态图；4 轮看图修复 CJK 度量、LED 灯座、键帽贴纸感、滑块投影与 LOCK 组居中 | `8876a75` |
 | **Sprint 5** | `[x] 完成` | `AluAnimator.cs` 120fps 引擎 + 静态缓存 + 托盘低内存审计 | 面板 p95 2.18ms / OSD p95 1.58ms（600×396 / 444×102）；静态缓存重建 19.46ms；隐藏后 WS 0.57~0.95MB、待机 CPU 0%；480 次渲染循环 GDI 18→18、USER 14→14 | `7d89981` |
 | **Sprint 6** | `[x] 完成` | 暴力混沌测试 + 7 天等效压测（2 轮全绿）+ `v3.0.0` 收口 | 100 万按键 44.8/43.2ns、0 残留；7 天等效 2 轮全绿：GDI/USER 0 增长、heap 0.03%/-0.01%、private -0.09%/-0.53%、p95 1.089/1.098ms；dist v3.0.0.0 | `746556e` |
+| **v3.0.1** | `[x] 完成` | 9 项独立审查缺陷定点清零 + 专项回归 + 2 轮全量压测 | 时钟偏移/回绕、OSD 刷新、RID_DEVICE_INFO、局部失效/隐藏停表/拖拽、OSD 重定位、圆角高光、注入键、任务管理器退出全部修复；50/12/12/25/4/15 门禁全绿；2 轮压测 GDI/USER 0/0、p95 1.222/1.247ms | `待记录` |
 
 ---
 
@@ -61,6 +62,30 @@
 - **P2（已修）**：压测自愈/UI 覆盖不足；新增 504 次模拟失联断言、1400 次锁切换同步面板重绘、OSD 迷你/展开表面交替重建。
 - **P2（已修）**：`SetTimer` 返回 0 时 `watchdog.pending` 永久悬挂；ack 计时器创建失败立即取消在途，probe 计时器失败不触发重装风暴。
 - **P2（已修）**：OSD 三个定时器与口令对话框字体未显式释放；新增 `ReleaseResources` 与字体 `Dispose`。
+
+---
+
+## v3.0.1 定点清零（基线 `6a9851f` / v3.0.0）
+
+| # | 级别 | 缺陷 | 修复位置 | 回归验证 |
+| :--- | :--- | :--- | :--- | :--- |
+| 1 | P0 | `WM_INPUT` 用 `Environment.TickCount`、钩子用 `KBDLLHOOKSTRUCT.time`，负偏移导致 Raw 匹配几乎全丢，`BuiltInOnly` 假锁 | `src/KeyboardHook.cs:979`（ResolveKind 统一 TickCount）、`:1036`（flags/isUp）、`:1052`；`src/RawDeviceManager.cs:490`（有符号 ±40ms） | RawDevice R24/R25：ts 比 now 晚 1/20/41ms、49.7 天回绕正负边界 |
+| 2 | P0 | `OnLockStateChanged()` 漏调 `RefreshOsd()`，锁/解不弹胶囊 | `src/KeyboardLock.cs:757` | 代码链路复核；锁/解/热键/口令/OSD 按钮均汇入该方法 |
+| 3 | P1 | `RID_DEVICE_INFO` 未写 `cbSize` 且 Type/SubType 偏移错（4/8 → 8/12） | `src/RawDeviceManager.cs:348-362` | 真机枚举回归 + 编译零警告 |
+| 4 | P1 | 动画整板失效、隐藏后残余动画空跑、拖拽松手两次反向调度 | `src/AluPanelView.cs:197-219`（唯一分支）、`:280-304`（按通道失效）、`:337-342`（SnapToTargets）；`src/alu/AluAnimator.cs:137/143` | E4：SnapToTargets 收敛终值、`IsClockRunning=false` |
+| 5 | P1 | OSD 已可见时重复触发不刷新跨屏坐标/内容 | `src/AluOsdForm.cs:187/206/209-213` | O4 多屏/150% 坐标纯函数；OSD 导出回归 |
+| 6 | P2 | 滑块 `EaseOutBack` 过冲被 `[0,1]` 截断产生空帧 | `src/AluPanelView.cs:79/218/269` 改 `EaseOutCubic` | 渲染/性能门禁 + 压测 |
+| 7 | P2 | 主键顶部高光矩形裁剪在圆角外溢出 | `src/alu/AluMainButtonPainter.cs:129-158` 离屏高光 + `TextureBrush` 沿 `RoundedPath` 填充 | T7：100%/150% 左右圆角外侧 G<180 |
+| 8 | P2 | 软件注入键被物理扫描码兜底误判为内置 | `src/KeyboardHook.cs:1003-1008`（`LLKHF_INJECTED` → Virtual） | H12：注入 DOWN/UP 均 Virtual，未注入保持 Unknown |
+| 9 | P2 | 任务管理器关闭不退进程 | `src/KeyboardLock.cs:796-801` 恢复 `TaskManagerClosing` | 代码复核；`UserClosing` 仍收托盘 |
+
+**v3.0.1 实测（最终代码）**
+- `build.ps1`、`dotnet build -c Release`：0 警告 0 错误
+- 单元/集成门禁：`50 / 12 / 12 / 25 / 4 / 15` 全绿 + 性能 + GDI/USER 泄漏全绿
+- 压测第 1 轮：1M 按键 `50.8ns/event`、0 残留；7 天帧 p95 `1.222ms`；GDI/USER `0/0`；heap `+0.03%`；private `-0.09%`；耗时 `86.1s`
+- 压测第 2 轮：1M 按键 `42.5ns/event`、0 残留；7 天帧 p95 `1.247ms`；GDI/USER `0/0`；heap `+0.03%`；private `-0.08%`；耗时 `87.7s`
+- 两轮均完成 20,160 探针 / 504 模拟失联 / 1,400 锁切换 / 100,000 帧
+- `dist/KeyboardLock.exe`：`326,656 B` / `3.0.1.0`
 
 ---
 

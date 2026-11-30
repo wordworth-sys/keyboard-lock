@@ -6,6 +6,7 @@ using System.Threading;
 internal static class HookIntegrationTests
 {
     private static int failures;
+    private static bool skipped;
 
     private static void Main()
     {
@@ -19,9 +20,16 @@ internal static class HookIntegrationTests
             Console.WriteLine("  FAIL: unexpected exception " + ex.GetType().Name + ": " + ex.Message);
         }
 
-        Console.WriteLine(failures == 0
-            ? "\nAll 4 hook integration assertions passed."
-            : "\n" + failures + " hook integration assertion(s) failed.");
+        if (skipped && failures == 0)
+        {
+            Console.WriteLine(Environment.NewLine + "Hook integration SKIPPED (headless/UIPI) — no assertions failed.");
+        }
+        else
+        {
+            Console.WriteLine(failures == 0
+                ? Environment.NewLine + "All hook integration assertions passed."
+                : Environment.NewLine + failures + " hook integration assertion(s) failed.");
+        }
         Environment.Exit(failures == 0 ? 0 : 1);
     }
 
@@ -31,7 +39,8 @@ internal static class HookIntegrationTests
         bool started = KeyboardHook.Start(out error);
         if (!started)
         {
-            Console.WriteLine("  skip: hook unavailable in this session (Win32 error " + error + ")");
+            skipped = true;
+            Console.WriteLine("  SKIPPED (headless/UIPI): hook unavailable in this session (Win32 error " + error + ")");
             return;
         }
 
@@ -63,7 +72,8 @@ internal static class HookIntegrationTests
 
             if (KeyboardHook.ProbeSentCount <= sentBefore)
             {
-                Console.WriteLine("  skip: SendInput could not inject in this session (headless / UIPI)");
+                skipped = true;
+                Console.WriteLine("  SKIPPED (headless/UIPI): SendInput could not inject in this session");
                 return;
             }
 
