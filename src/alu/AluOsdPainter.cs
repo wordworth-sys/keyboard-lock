@@ -39,7 +39,9 @@ namespace KeyboardLock.Alu
                 scale = 1f;
 
             Main = new Font(Family, 13f * scale, FontStyle.Bold, GraphicsUnit.Pixel);
-            Tag = new Font(Family, 10f * scale, FontStyle.Regular, GraphicsUnit.Pixel);
+            // 10px 下「置」这类笔画密集的汉字会被网格拟合压成实心块；11px 起笔画清晰，
+            // 5 字标签仍能在 88dp 药丸内保留 ≥13dp 左右留白。
+            Tag = new Font(Family, 11f * scale, FontStyle.Regular, GraphicsUnit.Pixel);
             Button = new Font(Family, 11f * scale, FontStyle.Bold, GraphicsUnit.Pixel);
             Mini = new Font(Family, 11.5f * scale, FontStyle.Bold, GraphicsUnit.Pixel);
             MiniButton = new Font(Family, 10f * scale, FontStyle.Bold, GraphicsUnit.Pixel);
@@ -56,19 +58,24 @@ namespace KeyboardLock.Alu
     }
 
     /// <summary>
-    /// 顶部悬浮胶囊绘制：磨砂银灰阳极展开态（272×44dp）与烟熏迷你常驻态（196×34dp）。
+    /// 顶部悬浮胶囊绘制：磨砂银灰阳极展开态（296×44dp）与烟熏迷你常驻态（196×34dp）。
     /// 全部圆角走抗锯齿路径 + 预乘 Alpha 位图，四角严格透明；投影只在预留的 12dp 外扩区内。
+    ///
+    /// 展开态固定布局：主标题槽位按「未锁定 / 已锁定」中较宽者统一，状态小药丸固定 88dp 宽，
+    /// 因此锁/解切换时胶囊外宽、标题起点与药丸横坐标完全一致，绝不会出现文字冲出药丸或跳宽。
     /// </summary>
     internal static class AluOsdPainter
     {
         public const float ShadowMargin = 12f;
         public const float ScreenTopInset = 12f;
-        public const float ExpandedWidth = 272f;
+        public const float ExpandedWidth = 296f;
         public const float ExpandedHeight = 44f;
         public const float MiniWidth = 196f;
         public const float MiniHeight = 34f;
 
         private const float ExpandedButtonWidth = 78f;
+        private const float FixedTagWidth = 88f;
+        private const float TagHeight = 18f;
         private const float ExpandedButtonHeight = 28f;
         private const float MiniButtonWidth = 42f;
         private const float MiniButtonHeight = 26f;
@@ -228,6 +235,91 @@ namespace KeyboardLock.Alu
                 AluSurface.FillRounded(g, highlight, highlightHeight / 2f, brush);
         }
 
+        /// <summary>主标题文字：三种状态与渲染完全同源，测试可直接复用。</summary>
+        internal static string MainText(AluOsdModel model)
+        {
+            if (!model.HookAvailable)
+                return "钩子异常";
+            return model.Locked ? "已锁定" : "未锁定";
+        }
+
+        /// <summary>状态小药丸文字：未锁定统一为 5 字，与四字范围标签节奏一致。</summary>
+        internal static string TagText(AluOsdModel model)
+        {
+            if (!model.HookAvailable)
+                return "检查安全软件";
+            return model.Locked ? model.ScopeLabel : "键盘已放行";
+        }
+
+        internal static Color TagColor(AluOsdModel model)
+        {
+            if (!model.HookAvailable)
+                return AluPalette.OsdTagWarn;
+            return model.Locked ? AluPalette.OsdTagLocked : AluPalette.OsdTagUnlocked;
+        }
+
+        /// <summary>
+        /// 纯布局函数：返回展开态状态药丸的矩形（不含文字绘制）。
+        /// 未锁定与已锁定的主标题槽位、药丸起点与宽度严格一致；异常态按可用空间自适应但仍居中。
+        /// </summary>
+        internal static RectangleF ComputeTagBounds(Graphics g, AluOsdModel model, float scale, AluOsdFonts fonts)
+        {
+            if (g == null || model == null || fonts == null)
+                return RectangleF.Empty;
+            if (scale <= 0f)
+                scale = 1f;
+
+            float textLeft;
+            float mainWidth;
+            return ComputeTagLayout(g, model, scale, fonts, out textLeft, out mainWidth);
+        }
+
+        private static RectangleF ComputeTagLayout(Graphics g, AluOsdModel model, float scale,
+            AluOsdFonts fonts, out float textLeft, out float mainWidth)
+        {
+            RectangleF capsule = CapsuleBounds(false, scale);
+            textLeft = capsule.Left + 38f * scale;
+            float buttonReserve = model.HookAvailable ? (ExpandedButtonWidth + 26f) * scale : 14f * scale;
+            float available = capsule.Right - buttonReserve - textLeft;
+
+            string main = MainText(model);
+            string tag = TagText(model);
+
+            // 主标题槽位取「未锁定 / 已锁定」中较宽者：两个字面量都是 3 字，只需测量一次布局宽度，
+            // 但用 Max 明确表达对称约束，后续改字也不会破坏对齐。
+            mainWidth = AluText.MeasureWidth(g, main, fonts.Main, 0f);
+            float mainSlotWidth = Math.Max(
+                AluText.MeasureWidth(g, "未锁定", fonts.Main, 0f),
+                AluText.MeasureWidth(g, "已锁定", fonts.Main, 0f)) + 2f * scale;
+
+            // 异常态标题是 4 字，必须用实际宽度撑开槽位，否则药丸会压住文字。
+            float slotWidth = Math.Max(mainSlotWidth, mainWidth + 2f * scale);
+            float tagLeft = textLeft + slotWidth + 7f * scale;
+
+            float tagWidth;
+            if (model.HookAvailable)
+            {
+                tagWidth = FixedTagWidth * scale;
+            }
+            else
+            {
+                tagWidth = Math.Min(
+                    Math.Max(1f, textLeft + available - tagLeft),
+                    Math.Max(FixedTagWidth * scale,
+                        AluText.MeasureWidth(g, tag, fonts.Tag, 0f) + 24f * scale));
+            }
+
+            if (tagWidth < 1f)
+                tagWidth = 1f;
+
+            float tagHeight = TagHeight * scale;
+            return new RectangleF(
+                tagLeft,
+                capsule.Top + (capsule.Height - tagHeight) / 2f,
+                tagWidth,
+                tagHeight);
+        }
+
         private static void DrawTexts(Graphics g, RectangleF capsule, bool mini, AluOsdModel model,
             float scale, AluOsdFonts fonts)
         {
@@ -246,56 +338,24 @@ namespace KeyboardLock.Alu
                 return;
             }
 
-            float textLeft = capsule.Left + 38f * scale;
-            float buttonReserve = model.HookAvailable ? (ExpandedButtonWidth + 26f) * scale : 14f * scale;
-            float available = capsule.Right - buttonReserve - textLeft;
+            float textLeft;
+            float mainWidth;
+            RectangleF tagRect = ComputeTagLayout(g, model, scale, fonts,
+                out textLeft, out mainWidth);
 
-            string main;
-            string tag;
-            Color tagColor;
-            if (!model.HookAvailable)
-            {
-                main = "钩子异常";
-                tag = "请检查安全软件";
-                tagColor = AluPalette.OsdTagWarn;
-            }
-            else if (model.Locked)
-            {
-                main = "已锁定";
-                tag = model.ScopeLabel;
-                tagColor = AluPalette.OsdTagLocked;
-            }
-            else
-            {
-                main = "未锁定";
-                tag = "键盘输入已放行";
-                tagColor = AluPalette.OsdTagUnlocked;
-            }
-
-            float mainWidth = AluText.MeasureWidth(g, main, fonts.Main, 0f);
-            float tagWidth = AluText.MeasureWidth(g, tag, fonts.Tag, 0f) + 24f * scale;
-            float tagHeight = 18f * scale;
+            string main = MainText(model);
+            string tag = TagText(model);
 
             RectangleF mainRect = new RectangleF(textLeft, capsule.Top, mainWidth + 2f * scale, capsule.Height);
             AluText.Draw(g, main, fonts.Main, AluPalette.OsdText, mainRect,
                 AluTextAlign.Left, 0f, Color.Transparent, 0f);
 
-            float tagLeft = mainRect.Right + 7f * scale;
-            if (tagLeft + tagWidth > textLeft + available)
-            {
-                // 极窄空间（例如 150% DPI 下的长范围标签）：让标签收缩到可用宽度内。
-                tagWidth = Math.Max(24f * scale, textLeft + available - tagLeft);
-            }
-
-            RectangleF tagRect = new RectangleF(tagLeft, capsule.Top + (capsule.Height - tagHeight) / 2f,
-                tagWidth, tagHeight);
             using (SolidBrush tagBrush = new SolidBrush(AluPalette.OsdTagFill))
-                AluSurface.FillRounded(g, tagRect, tagHeight / 2f, tagBrush);
+                AluSurface.FillRounded(g, tagRect, tagRect.Height / 2f, tagBrush);
 
-            RectangleF tagTextRect = new RectangleF(tagRect.Left + 12f * scale, tagRect.Top,
-                Math.Max(1f, tagRect.Width - 24f * scale), tagRect.Height);
-            AluText.Draw(g, tag, fonts.Tag, tagColor, tagTextRect,
-                AluTextAlign.Left, 0f, Color.Transparent, 0f);
+            // 整块药丸内居中：不再额外减内边距后左对齐，从根上消除绿色文字右冲出框。
+            AluText.Draw(g, tag, fonts.Tag, TagColor(model), tagRect,
+                AluTextAlign.Center, 0f, Color.Transparent, 0f);
         }
 
         private static void DrawExpandedButton(Graphics g, RectangleF capsule, AluOsdModel model,

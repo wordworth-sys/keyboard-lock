@@ -3,33 +3,39 @@ using System.Runtime.InteropServices;
 using System.Text;
 using System.Threading;
 
+/// <summary>当前实际激活的输入后端。</summary>
+internal enum InputBackendKind
+{
+    None = 0,
+    LowLevelHook = 1,
+    Interception = 2
+}
+
 /// <summary>
-/// 全局低层键盘钩子（WH_KEYBOARD_LL），运行在独立的专用线程上。
+/// 全局键盘保护协调器：优先使用 Interception 内核过滤驱动做真实设备分流；
+/// 驱动或 DLL 不可用时无缝退回 <c>WH_KEYBOARD_LL</c> 免驱动模式（只锁全部键盘）。
 ///
-/// 为什么不放在 UI 线程：系统要求钩子回调在 LowLevelHooksTimeout（约 1 秒）内返回，
+/// 低级钩子为什么必须放在专用线程：系统要求钩子回调在 LowLevelHooksTimeout（约 1 秒）内返回，
 /// 超时多次后 Win7+ 会静默摘除钩子且不通知程序——界面会继续显示"已锁定"，键盘却已恢复。
 /// UI 线程一旦卡顿（弹窗、界面重绘、GC），还会拖慢全系统的每一次按键。
-/// 专用线程只跑一个空消息循环，回调永远能立即得到处理。
 ///
-/// 闭环自检：锁定时每 15s、未锁定时每 60s 用 SendInput 发一对 VK_F24（带专属 dwExtraInfo 魔数），
-/// 钩子回调必须在 300ms 内看到并吞掉它。收不到回执且不在安全桌面时判定钩子被摘除，
-/// 抛 <see cref="ProbeFaulted"/> 通知主窗体重装；重装失败由主窗体清除锁定标志，杜绝"假锁"。
+/// 闭环自检（仅免驱动后端）：锁定时每 15s、未锁定时每 60s 用 SendInput 发一对 VK_F24（带专属
+/// dwExtraInfo 魔数），钩子回调必须在 300ms 内看到并吞掉它。收不到回执且不在安全桌面时判定钩子
+/// 被摘除，抛 <see cref="ProbeFaulted"/> 通知主窗体重装；重装失败由主窗体清除锁定标志，杜绝"假锁"。
+/// Interception 后端由自己的内核阻塞循环负责，不受 LowLevelHooksTimeout 影响，因此不叠加探针。
 /// </summary>
 internal static class KeyboardHook
 {
     private const int WH_KEYBOARD_LL = 13;
     private const int HC_ACTION = 0;
     private const int LLKHF_UP = 0x80;
-    private const int LLKHF_INJECTED = 0x10;
 
     private const uint WM_QUIT = 0x0012;
     private const uint WM_TIMER = 0x0113;
-    private const uint WM_INPUT = 0x00FF;
     private const uint WM_INPUT_DEVICE_CHANGE = 0x00FE;
     private const uint WM_APP_RESET = 0x800A;
     private const uint WM_APP_PROBE = 0x800B;
     private const uint PM_NOREMOVE = 0x0000;
-    private const uint PM_REMOVE = 0x0001;
 
     private const int ProbeIntervalMs = 15000;
     private const int UnlockedTicksPerProbe = 4; // 15s × 4 = 60s
@@ -40,16 +46,10 @@ internal static class KeyboardHook
     private const int ExtendedInfoOffset = 16; // KBDLLHOOKSTRUCT.dwExtraInfo
     private const uint DESKTOP_SWITCHDESKTOP = 0x0100;
 
-    private const uint RID_INPUT = 0x10000003;
     private const uint RIDEV_REMOVE = 0x00000001;
-    private const uint RIDEV_INPUTSINK = 0x00000100;
     private const uint RIDEV_DEVNOTIFY = 0x00002000;
     private const ushort HID_USAGE_PAGE_GENERIC = 0x01;
     private const ushort HID_USAGE_GENERIC_KEYBOARD = 0x06;
-    private const ushort RI_KEY_BREAK = 0x01;
-    private const int RawBufferBytes = 128;
-    private const int RawMatchWindowMs = 40;
-    private const int LastKindFallbackMs = 120;
     private static readonly IntPtr HWND_MESSAGE = new IntPtr(-3);
 
     private static readonly IntPtr ProbeMagic = new IntPtr(unchecked((int)0x4B4C5F50)); // "KL_P"
@@ -137,26 +137,6 @@ internal static class KeyboardHook
         public IntPtr hwndTarget;
     }
 
-    [StructLayout(LayoutKind.Sequential)]
-    private struct RAWINPUTHEADER
-    {
-        public uint dwType;
-        public uint dwSize;
-        public IntPtr hDevice;
-        public IntPtr wParam;
-    }
-
-    [StructLayout(LayoutKind.Sequential)]
-    private struct RAWKEYBOARD
-    {
-        public ushort MakeCode;
-        public ushort Flags;
-        public ushort Reserved;
-        public ushort VKey;
-        public uint Message;
-        public uint ExtraInformation;
-    }
-
     private delegate IntPtr WndProcDelegate(IntPtr hWnd, uint msg, IntPtr wParam, IntPtr lParam);
 
     [DllImport("user32.dll", SetLastError = true)]
@@ -197,9 +177,6 @@ internal static class KeyboardHook
 
     [DllImport("user32.dll", SetLastError = true)]
     private static extern bool RegisterRawInputDevices(ref RAWINPUTDEVICE pRawInputDevices, uint uiNumDevices, uint cbSize);
-
-    [DllImport("user32.dll", SetLastError = true)]
-    private static extern uint GetRawInputData(IntPtr hRawInput, uint uiCommand, IntPtr pData, ref uint pcbSize, uint cbSizeHeader);
 
     [DllImport("user32.dll", CharSet = CharSet.Unicode, SetLastError = true)]
     private static extern ushort RegisterClassW(ref WNDCLASS lpWndClass);
@@ -246,24 +223,32 @@ internal static class KeyboardHook
     private static int probeSentCount;
     private static int probeAckCount;
     private static int scopeValue; // LockPolicy.LockScope，默认 0 = AllKeyboards
+    private static int activeBackend; // InputBackendKind
 
-    // Raw Input：消息窗、预分配解析缓冲与最近设备类别索引都只在钩子线程上访问。
-    // 预分配的做法保证 HookCallback 里 DrainRawInput 不产生任何堆分配。
-    private static readonly RawEventRing rawRing = new RawEventRing();
-    private static readonly LockPolicy.RawKeyboardKind[] lastKindByScan = new LockPolicy.RawKeyboardKind[256];
-    private static readonly int[] lastKindTick = new int[256];
-    private static readonly bool[] lastKindSeen = new bool[256];
+    // 设备通知消息窗：只注册 RIDEV_DEVNOTIFY 接收热插拔事件，不接收 WM_INPUT 键盘数据。
+    // 免驱动模式无法按设备分流，因此不需要原始输入包。
     private static readonly WndProcDelegate rawWndProc = RawWindowProc;
     private static readonly string rawClassName = "KeyboardLockRawInputMsg";
     private static IntPtr rawHwnd;
-    private static IntPtr rawBuffer;
-    private static int rawInputRegistered; // 0/1，跨线程读取用 Volatile
+    private static int deviceNotifyRegistered;
     private static int deviceChangePending;
 
-    /// <summary>Raw Input 注册成功且消息窗可用；失败时只能按单层模式（全部键盘）工作。</summary>
-    public static bool IsRawInputAvailable
+    /// <summary>当前激活的输入后端（Interception 或免驱动低级钩子）。</summary>
+    public static InputBackendKind ActiveBackend
     {
-        get { return Volatile.Read(ref rawHwnd) != IntPtr.Zero && Volatile.Read(ref rawInputRegistered) != 0; }
+        get { return (InputBackendKind)Volatile.Read(ref activeBackend); }
+    }
+
+    /// <summary>让 Interception 后端在下次按键时重新查询硬件 ID（设备拓扑刷新后调用）。</summary>
+    public static void InvalidateDeviceKinds()
+    {
+        InterceptionBackend.InvalidateDeviceKinds();
+    }
+
+    /// <summary>当前后端能否按物理设备分流；免驱动模式恒为 false，UI 必须据此显示真实范围。</summary>
+    public static bool IsPerDeviceRoutingAvailable
+    {
+        get { return ActiveBackend == InputBackendKind.Interception; }
     }
 
     /// <summary>设备增减（热插拔）。在钩子线程上触发，订阅方应立刻转到后台线程刷新拓扑。</summary>
@@ -282,7 +267,12 @@ internal static class KeyboardHook
 
     public static bool IsRunning
     {
-        get { return Volatile.Read(ref hookId) != IntPtr.Zero; }
+        get
+        {
+            if (Volatile.Read(ref activeBackend) == (int)InputBackendKind.Interception)
+                return InterceptionBackend.IsRunning;
+            return Volatile.Read(ref hookId) != IntPtr.Zero;
+        }
     }
 
     /// <summary>累计自愈重装次数（由主窗体在重装成功后登记）。</summary>
@@ -356,10 +346,11 @@ internal static class KeyboardHook
         get { return (LockPolicy.LockScope)Volatile.Read(ref scopeValue); }
     }
 
-    /// <summary>更新盲打口令，立即热更新到钩子线程的状态机。</summary>
+    /// <summary>更新盲打口令，立即热更新到当前后端的状态机。</summary>
     public static void SetPassphrase(string passphrase)
     {
         filter.SetPassphrase(passphrase);
+        InterceptionBackend.SetPassphrase(passphrase);
     }
 
     /// <summary>原子地翻转锁定状态，返回翻转后的值。</summary>
@@ -390,6 +381,26 @@ internal static class KeyboardHook
             {
                 win32Error = 87; // ERROR_INVALID_PARAMETER
                 return false;
+            }
+
+            // 首选内核分流：驱动与 x64 interception.dll 都就绪时，不再叠加低级钩子与探针。
+            int interceptionError;
+            bool interceptionStarted;
+            try
+            {
+                interceptionStarted = InterceptionBackend.TryStart(out interceptionError);
+            }
+            catch (Exception)
+            {
+                // 动态加载层的任何意外都按「驱动不可用」处理，并清理可能已创建的部分资源。
+                InterceptionBackend.Stop();
+                interceptionStarted = false;
+            }
+
+            if (interceptionStarted)
+            {
+                Volatile.Write(ref activeBackend, (int)InputBackendKind.Interception);
+                return true;
             }
 
             if (thread != null)
@@ -435,7 +446,7 @@ internal static class KeyboardHook
                         // 调用方已超时放弃：不触碰任何静态状态，自行卸载句柄收尾，避免污染后续新一轮钩子。
                         if (h != IntPtr.Zero)
                             UnhookWindowsHookEx(h);
-                        ReleaseRawResources();
+                        ReleaseDeviceNotifyWindow();
                         return;
                     }
 
@@ -446,10 +457,7 @@ internal static class KeyboardHook
                         filter.ResetHeld();
                         watchdog = new ProbeWatchdog();
                         probeTicksSinceSend = 0;
-                        rawRing.Clear();
-                        Array.Clear(lastKindSeen, 0, lastKindSeen.Length);
-                        rawBuffer = Marshal.AllocHGlobal(RawBufferBytes);
-                        CreateRawMessageWindow();
+                        CreateDeviceNotifyWindow();
                         ok = true;
                     }
                     else
@@ -482,11 +490,7 @@ internal static class KeyboardHook
                     {
                         while (GetMessage(out msg, IntPtr.Zero, 0, 0) > 0)
                         {
-                            if (msg.message == WM_INPUT)
-                            {
-                                HandleRawInput(msg.lParam);
-                            }
-                            else if (msg.message == WM_INPUT_DEVICE_CHANGE)
+                            if (msg.message == WM_INPUT_DEVICE_CHANGE)
                             {
                                 OnDeviceListChanged();
                             }
@@ -511,7 +515,7 @@ internal static class KeyboardHook
                     finally
                     {
                         KillThreadTimers();
-                        ReleaseRawResources();
+                        ReleaseDeviceNotifyWindow();
 
                         IntPtr owned = Interlocked.CompareExchange(ref hookId, IntPtr.Zero, h);
                         if (owned == h)
@@ -546,13 +550,22 @@ internal static class KeyboardHook
             }
 
             win32Error = error;
+            Volatile.Write(ref activeBackend, ok
+                ? (int)InputBackendKind.LowLevelHook
+                : (int)InputBackendKind.None);
             return ok;
         }
     }
 
-    /// <summary>通知钩子线程清空记录的按键按住状态（用于会话解锁、睡眠唤醒等场景），并立即做一次闭环自检。</summary>
+    /// <summary>通知当前后端清空记录的按键按住状态（用于会话解锁、睡眠唤醒等场景），并立即做一次闭环自检。</summary>
     public static void ResetHeldState()
     {
+        if (ActiveBackend == InputBackendKind.Interception)
+        {
+            InterceptionBackend.ResetHeld();
+            return;
+        }
+
         uint tid = Volatile.Read(ref threadId);
         if (tid != 0 && IsRunning)
         {
@@ -562,8 +575,8 @@ internal static class KeyboardHook
     }
 
     /// <summary>
-    /// 保持当前锁定状态并重新安装低层键盘钩子（用于睡眠恢复或会话切换后确保钩子有效）。
-    /// 残留的"按住"状态由新钩子线程启动时自行清理，这里不跨线程碰 filter。
+    /// 保持当前锁定状态并重新安装输入后端（用于睡眠恢复或会话切换后确保保护有效）。
+    /// 残留的"按住"状态由新后端启动时自行清理，这里不跨线程碰 filter。
     /// </summary>
     public static bool Reinstall(out int win32Error)
     {
@@ -581,11 +594,13 @@ internal static class KeyboardHook
                 win32Error = 1460; // ERROR_TIMEOUT
                 return false;
             }
+            InterceptionBackend.Stop();
+            Volatile.Write(ref activeBackend, (int)InputBackendKind.None);
             return Start(out win32Error);
         }
     }
 
-    /// <summary>解除锁定、卸载钩子并结束钩子线程。</summary>
+    /// <summary>解除锁定、停止当前后端并结束专用线程。</summary>
     public static void Stop()
     {
         if (IsHookThread())
@@ -595,6 +610,8 @@ internal static class KeyboardHook
         {
             Interlocked.Exchange(ref lockedFlag, 0);
             StopThreadLocked();
+            InterceptionBackend.Stop();
+            Volatile.Write(ref activeBackend, (int)InputBackendKind.None);
         }
     }
 
@@ -752,7 +769,7 @@ internal static class KeyboardHook
     /// 安全桌面 / 锁屏 / UAC 期间收不到钩子回调是正常现象，不能误判为钩子被摘除。
     /// 通过读取当前输入桌面名称判断：只有 "Default" 才是普通用户桌面。
     /// </summary>
-    private static bool IsSecureDesktopActive()
+    internal static bool IsSecureDesktopActive()
     {
         IntPtr desktop = OpenInputDesktop(0, false, DESKTOP_SWITCHDESKTOP);
         if (desktop == IntPtr.Zero)
@@ -774,6 +791,12 @@ internal static class KeyboardHook
         {
             CloseDesktop(desktop);
         }
+    }
+
+    /// <summary>由当前后端在热键命中后调用，把通知封送给主窗体。</summary>
+    internal static void NotifyHotkeyToggled()
+    {
+        RaiseHotkeyToggled();
     }
 
     private static void RaiseHotkeyToggled()
@@ -804,8 +827,11 @@ internal static class KeyboardHook
         }
     }
 
-    /// <summary>在钩子线程上创建 HWND_MESSAGE 纯消息窗并注册键盘 Raw Input（含设备变更通知）。</summary>
-    private static void CreateRawMessageWindow()
+    /// <summary>
+    /// 在钩子线程上创建 HWND_MESSAGE 纯消息窗，只注册 RIDEV_DEVNOTIFY 接收键盘热插拔通知。
+    /// 不注册 RIDEV_INPUTSINK：免驱动模式不解析任何 WM_INPUT 数据包，也绝不猜测按键来源设备。
+    /// </summary>
+    private static void CreateDeviceNotifyWindow()
     {
         try
         {
@@ -833,27 +859,27 @@ internal static class KeyboardHook
             RAWINPUTDEVICE device = new RAWINPUTDEVICE();
             device.usUsagePage = HID_USAGE_PAGE_GENERIC;
             device.usUsage = HID_USAGE_GENERIC_KEYBOARD;
-            device.dwFlags = RIDEV_INPUTSINK | RIDEV_DEVNOTIFY;
+            device.dwFlags = RIDEV_DEVNOTIFY;
             device.hwndTarget = window;
 
             bool registered = RegisterRawInputDevices(
                 ref device, 1, (uint)Marshal.SizeOf(typeof(RAWINPUTDEVICE)));
-            Volatile.Write(ref rawInputRegistered, registered ? 1 : 0);
+            Volatile.Write(ref deviceNotifyRegistered, registered ? 1 : 0);
         }
         catch (Exception)
         {
-            Volatile.Write(ref rawInputRegistered, 0);
+            Volatile.Write(ref deviceNotifyRegistered, 0);
         }
     }
 
-    /// <summary>注销 Raw Input、销毁消息窗并释放预分配解析缓冲。只在钩子线程退出路径调用。</summary>
-    private static void ReleaseRawResources()
+    /// <summary>注销设备变更通知并销毁消息窗。只在钩子线程退出路径调用。</summary>
+    private static void ReleaseDeviceNotifyWindow()
     {
         try
         {
             if (Volatile.Read(ref rawHwnd) != IntPtr.Zero)
             {
-                if (Volatile.Read(ref rawInputRegistered) != 0)
+                if (Volatile.Read(ref deviceNotifyRegistered) != 0)
                 {
                     RAWINPUTDEVICE remove = new RAWINPUTDEVICE();
                     remove.usUsagePage = HID_USAGE_PAGE_GENERIC;
@@ -861,7 +887,7 @@ internal static class KeyboardHook
                     remove.dwFlags = RIDEV_REMOVE;
                     remove.hwndTarget = IntPtr.Zero;
                     RegisterRawInputDevices(ref remove, 1, (uint)Marshal.SizeOf(typeof(RAWINPUTDEVICE)));
-                    Volatile.Write(ref rawInputRegistered, 0);
+                    Volatile.Write(ref deviceNotifyRegistered, 0);
                 }
 
                 IntPtr window = Volatile.Read(ref rawHwnd);
@@ -874,27 +900,15 @@ internal static class KeyboardHook
         catch (Exception)
         {
             Volatile.Write(ref rawHwnd, IntPtr.Zero);
-            Volatile.Write(ref rawInputRegistered, 0);
-        }
-
-        if (rawBuffer != IntPtr.Zero)
-        {
-            Marshal.FreeHGlobal(rawBuffer);
-            rawBuffer = IntPtr.Zero;
+            Volatile.Write(ref deviceNotifyRegistered, 0);
         }
     }
 
-    /// <summary>窗口过程：Raw Input 数据与设备变更。消息循环也会直接处理这两类消息，双路径都安全。</summary>
+    /// <summary>窗口过程：只处理设备增减通知；其余消息一律交还系统。</summary>
     private static IntPtr RawWindowProc(IntPtr hWnd, uint msg, IntPtr wParam, IntPtr lParam)
     {
         try
         {
-            if (msg == WM_INPUT)
-            {
-                HandleRawInput(lParam);
-                return IntPtr.Zero;
-            }
-
             if (msg == WM_INPUT_DEVICE_CHANGE)
             {
                 if (Interlocked.Exchange(ref deviceChangePending, 1) == 0)
@@ -909,122 +923,10 @@ internal static class KeyboardHook
         return DefWindowProcW(hWnd, msg, wParam, lParam);
     }
 
-    /// <summary>
-    /// 解析一条 RAWKEYBOARD 并压入环形队列。使用启动时分配一次的 128 字节非托管缓冲，
-    /// 钩子热路径上零堆分配；任何异常都吞在内部，绝不影响低级钩子回调。
-    /// </summary>
-    private static void HandleRawInput(IntPtr rawInputHandle)
-    {
-        try
-        {
-            IntPtr buffer = rawBuffer;
-            if (buffer == IntPtr.Zero)
-                return;
-
-            uint headerSize = (uint)Marshal.SizeOf(typeof(RAWINPUTHEADER));
-            uint size = 0;
-            uint probe = GetRawInputData(rawInputHandle, RID_INPUT, IntPtr.Zero, ref size, headerSize);
-            if (probe == unchecked((uint)-1) || size == 0 || size > RawBufferBytes)
-                return;
-
-            uint written = GetRawInputData(rawInputHandle, RID_INPUT, buffer, ref size, headerSize);
-            if (written != size)
-                return;
-
-            RAWINPUTHEADER header = Marshal.PtrToStructure<RAWINPUTHEADER>(buffer);
-            if (header.dwType != 1) // RIM_TYPEKEYBOARD
-                return;
-
-            IntPtr keyboardPointer = new IntPtr(buffer.ToInt64() + headerSize);
-            RAWKEYBOARD keyboard = Marshal.PtrToStructure<RAWKEYBOARD>(keyboardPointer);
-
-            bool isUp = (keyboard.Flags & RI_KEY_BREAK) != 0;
-            int scan = keyboard.MakeCode & 0xFF;
-            LockPolicy.RawKeyboardKind kind = RawDeviceManager.GetKind(header.hDevice);
-            int now = Environment.TickCount;
-            rawRing.Push(keyboard.VKey, scan, isUp, kind, unchecked((uint)now));
-
-            if (scan != 0 && kind != LockPolicy.RawKeyboardKind.Unknown)
-            {
-                lastKindByScan[scan] = kind;
-                lastKindTick[scan] = now;
-                lastKindSeen[scan] = true;
-            }
-        }
-        catch (Exception)
-        {
-        }
-    }
-
-    /// <summary>把已排队到消息窗的 WM_INPUT 非阻塞排空（最多 64 条），供钩子回调在判定前调用。</summary>
-    private static void DrainRawInput()
-    {
-        IntPtr window = Volatile.Read(ref rawHwnd);
-        if (window == IntPtr.Zero)
-            return;
-
-        MSG msg;
-        int guard = 0;
-        while (guard < 64 && PeekMessage(out msg, window, WM_INPUT, WM_INPUT, PM_REMOVE))
-        {
-            HandleRawInput(msg.lParam);
-            guard++;
-        }
-    }
-
-    /// <summary>
-    /// 解析本次按键来源：40ms 环形窗口精确匹配；若 WM_INPUT 比低级钩子晚到，则回退到同扫描码
-    /// 最近 120ms 内记录过的设备类别。两者都没有才返回 Unknown（策略按外接放行）。
-    /// </summary>
-    private static LockPolicy.RawKeyboardKind ResolveKind(int vk, int scanCode, bool isUp)
-    {
-        // Raw Input 事件与钩子回调必须使用同一时钟源：统一取用户态 Environment.TickCount。
-        // KBDLLHOOKSTRUCT.time 是内核更早的时间戳，混用会让 now - ts 变成巨大无符号数。
-        int tick = Environment.TickCount;
-        uint now = unchecked((uint)tick);
-
-        LockPolicy.RawKeyboardKind kind;
-        if (rawRing.TryFind(vk, scanCode, isUp, now, RawMatchWindowMs, out kind))
-            return kind;
-
-        // 兜底同样用同一 tick，并用有符号差值容忍 ±120ms 的正负偏移与 49.7 天回绕。
-        int scan = scanCode & 0xFF;
-        if (scan != 0 && lastKindSeen[scan])
-        {
-            int diff = unchecked(tick - lastKindTick[scan]);
-            if (diff >= -LastKindFallbackMs && diff <= LastKindFallbackMs)
-                return lastKindByScan[scan];
-        }
-
-        return LockPolicy.RawKeyboardKind.Unknown;
-    }
-
-    /// <summary>软件注入的按键直接归为 Virtual，避免被 120ms 物理扫描码兜底误判为内置键盘。</summary>
-    internal static LockPolicy.RawKeyboardKind ResolveEventKind(int flags, int vk, int scanCode, bool isUp)
-    {
-        if ((flags & LLKHF_INJECTED) != 0)
-            return LockPolicy.RawKeyboardKind.Virtual;
-        return ResolveKind(vk, scanCode, isUp);
-    }
-
-    internal static void SeedScanFallbackForTest(int scanCode, LockPolicy.RawKeyboardKind kind)
-    {
-        int scan = scanCode & 0xFF;
-        if (scan == 0)
-            return;
-        lastKindByScan[scan] = kind;
-        lastKindTick[scan] = Environment.TickCount;
-        lastKindSeen[scan] = true;
-    }
-
-    internal static void ClearScanFallbackForTest()
-    {
-        Array.Clear(lastKindSeen, 0, lastKindSeen.Length);
-    }
-
     private static void OnDeviceListChanged()
     {
         Interlocked.Exchange(ref deviceChangePending, 0);
+        InterceptionBackend.InvalidateDeviceKinds();
         Action handler = DeviceListChanged;
         if (handler == null)
             return;
@@ -1061,18 +963,15 @@ internal static class KeyboardHook
                 return (IntPtr)1;
             }
 
-            // 先把同一线程消息队列里已到达的 WM_INPUT 排空，才能把本次按键归属到具体键盘。
-            // PeekMessage 非阻塞、零分配；没有 Raw Input 时直接跳过。
-            DrainRawInput();
-            LockPolicy.RawKeyboardKind kind = ResolveEventKind(flags, vk, scanCode, isUp);
-
+            // 免驱动模式无法得知物理来源：统一按 Unknown + 上层强制的 AllKeyboards 处理，
+            // 只做「全部键盘」锁定，绝不猜测单块设备。
             int action = filter.Process(
                 vk,
                 scanCode,
                 isUp,
                 time,
                 IsLocked,
-                kind,
+                LockPolicy.RawKeyboardKind.Unknown,
                 CurrentScope);
 
             if (action == KeyFilter.ToggleLock)

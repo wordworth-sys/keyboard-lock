@@ -18,6 +18,7 @@ internal static class HookIntegrationTests
         {
             failures++;
             Console.WriteLine("  FAIL: unexpected exception " + ex.GetType().Name + ": " + ex.Message);
+            Console.WriteLine(ex.StackTrace);
         }
 
         if (skipped && failures == 0)
@@ -48,10 +49,23 @@ internal static class HookIntegrationTests
         {
             Thread.Sleep(120);
             Check(KeyboardHook.IsRunning, "hook must report running");
-            Check(KeyboardHook.HasProbeTimer, "hook thread must own a generated probe timer id");
+            Check(KeyboardHook.ActiveBackend == InputBackendKind.LowLevelHook
+                || KeyboardHook.ActiveBackend == InputBackendKind.Interception,
+                "an input backend must be active");
 
-            if (!KeyboardHook.IsRawInputAvailable)
-                Console.WriteLine("  note: raw input registration unavailable in this session");
+            if (KeyboardHook.ActiveBackend == InputBackendKind.Interception)
+            {
+                // 驱动后端没有 VK_F24 探针：由内核循环自身负责，不再叠加低级钩子。
+                Check(!KeyboardHook.HasProbeTimer, "Interception backend must not arm a probe timer");
+                Check(KeyboardHook.IsPerDeviceRoutingAvailable, "Interception backend must expose per-device routing");
+                KeyboardHook.Stop();
+                Check(!KeyboardHook.IsRunning, "Stop must stop the Interception backend");
+                Check(!InterceptionBackend.HasContext, "Stop must release the driver context");
+                return;
+            }
+
+            Check(!KeyboardHook.IsPerDeviceRoutingAvailable, "low-level hook must report no per-device routing");
+            Check(KeyboardHook.HasProbeTimer, "hook thread must own a generated probe timer id");
 
             int sentBefore = KeyboardHook.ProbeSentCount;
             int ackBefore = KeyboardHook.ProbeAckCount;

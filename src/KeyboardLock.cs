@@ -117,6 +117,7 @@ public class KeyboardLockForm : Form
         panelView.Dock = DockStyle.Fill;
         panelView.ToggleRequested += delegate { ToggleLock(); };
         panelView.ScopeRequested += delegate(LockPolicy.LockMode mode) { SetLockMode(mode); };
+        panelView.PerDeviceGuideRequested += delegate { ShowPerDeviceGuide(); };
         panelView.MinimizeRequested += delegate { WindowState = FormWindowState.Minimized; };
         panelView.CloseToTrayRequested += delegate { HideToTray(); };
         panelView.DragRequested += delegate { StartWindowDrag(); };
@@ -305,8 +306,55 @@ public class KeyboardLockForm : Form
     private ToolStripMenuItem CreateScopeItem(string text, LockPolicy.LockMode mode)
     {
         ToolStripMenuItem item = new ToolStripMenuItem(text);
-        item.Click += delegate { SetLockMode(mode); };
+        item.Click += delegate { RequestLockMode(mode); };
         return item;
+    }
+
+    /// <summary>只有内核分流可用时才允许直选单类键盘；免驱动时点击即给出安装引导。</summary>
+    private void RequestLockMode(LockPolicy.LockMode mode)
+    {
+        if (!KeyboardHook.IsPerDeviceRoutingAvailable && mode != LockPolicy.LockMode.AllKeyboards)
+        {
+            ShowPerDeviceGuide();
+            return;
+        }
+
+        SetLockMode(mode);
+    }
+
+    /// <summary>
+    /// 明确告知当前是免驱动绿色模式：Windows 低级键盘钩子拿不到来源设备，只能锁全部。
+    /// 不改变锁定状态、不覆盖用户保存的偏好，装好驱动重启后原偏好自动生效。
+    /// </summary>
+    private void ShowPerDeviceGuide()
+    {
+        DialogResult result = MessageBox.Show(
+            this,
+            "当前为免驱动绿色模式。Windows 低级键盘钩子本身不区分物理键盘来源，因此只能锁定全部键盘。\n\n" +
+            "如果需要「只锁笔记本自带键盘」或「只锁外接键盘」，请安装开源的 Interception 键盘过滤驱动，" +
+            "并把 64 位 interception.dll 放到 KeyboardLock.exe 同目录（或 %LocalAppData%\\KeyboardLock\\）。" +
+            "安装驱动后需要重启电脑一次才能生效。\n\n" +
+            "是否现在打开 Interception 官方下载页面？",
+            "单键盘分流需要驱动",
+            MessageBoxButtons.YesNo,
+            MessageBoxIcon.Information);
+
+        if (result != DialogResult.Yes)
+            return;
+
+        try
+        {
+            System.Diagnostics.Process.Start("https://github.com/oblitum/Interception/releases");
+        }
+        catch (Exception)
+        {
+            MessageBox.Show(
+                this,
+                "无法自动打开浏览器，请手动访问：\nhttps://github.com/oblitum/Interception/releases",
+                "键盘锁",
+                MessageBoxButtons.OK,
+                MessageBoxIcon.Information);
+        }
     }
 
     private ToolStripMenuItem CreateOsdItem(string text, LockPolicy.OsdMode mode)
@@ -362,10 +410,19 @@ public class KeyboardLockForm : Form
             return;
 
         LockPolicy.LockMode mode = AppSettings.LockMode;
-        mnuScopeAuto.Checked = mode == LockPolicy.LockMode.Auto;
-        mnuScopeBuiltIn.Checked = mode == LockPolicy.LockMode.BuiltInOnly;
-        mnuScopeAll.Checked = mode == LockPolicy.LockMode.AllKeyboards;
-        mnuScopeExternal.Checked = mode == LockPolicy.LockMode.ExternalOnly;
+        bool perDevice = KeyboardHook.IsPerDeviceRoutingAvailable;
+        const string driverHint = "（需安装 Interception 驱动）";
+
+        mnuScopeAuto.Text = perDevice ? "智能自动 (默认：有外接时仅锁内置)" : "智能自动" + driverHint;
+        mnuScopeBuiltIn.Text = perDevice ? "仅锁内置键盘" : "仅锁内置键盘" + driverHint;
+        mnuScopeAll.Text = "锁定全部键盘";
+        mnuScopeExternal.Text = perDevice ? "仅锁外接键盘" : "仅锁外接键盘" + driverHint;
+
+        // 免驱动时实际范围恒为全部键盘：只勾「全部」，绝不显示与事实不符的单键盘勾选。
+        mnuScopeAuto.Checked = perDevice && mode == LockPolicy.LockMode.Auto;
+        mnuScopeBuiltIn.Checked = perDevice && mode == LockPolicy.LockMode.BuiltInOnly;
+        mnuScopeAll.Checked = !perDevice || mode == LockPolicy.LockMode.AllKeyboards;
+        mnuScopeExternal.Checked = perDevice && mode == LockPolicy.LockMode.ExternalOnly;
 
         LockPolicy.OsdMode osd = AppSettings.OsdMode;
         if (mnuOsdAutoHide != null)
@@ -383,12 +440,12 @@ public class KeyboardLockForm : Form
     private string BuildDeviceStatus()
     {
         if (!hookAvailable)
-            return "设备：键盘钩子不可用";
-        if (!KeyboardHook.IsRawInputAvailable)
-            return "设备：不能识别来源 · 已按全部键盘锁定";
+            return "模式：键盘保护不可用";
+        if (!KeyboardHook.IsPerDeviceRoutingAvailable)
+            return "模式：免驱动单文件（仅支持全部键盘）";
 
         int physicalExternal = RawDeviceManager.ExternalCount - RawDeviceManager.VirtualCount;
-        string text = "设备：内置 " + RawDeviceManager.BuiltInCount + " · 外接 " + physicalExternal;
+        string text = "驱动分流就绪 · 内置 " + RawDeviceManager.BuiltInCount + " · 外接 " + physicalExternal;
         if (RawDeviceManager.VirtualCount > 0)
             text += " · 虚拟 " + RawDeviceManager.VirtualCount;
         return text + " → " + LockPolicy.ScopeLabel(KeyboardHook.CurrentScope);
@@ -452,17 +509,16 @@ public class KeyboardLockForm : Form
     private void RefreshTopology()
     {
         RawDeviceManager.Refresh();
+        // 驱动后端的设备类别缓存按设备 ID 缓存：拓扑刷新后必须让按键热路径重新查硬件 ID。
+        KeyboardHook.InvalidateDeviceKinds();
     }
 
-    /// <summary>按当前配置模式与设备拓扑计算实际锁定范围，并发布到钩子线程。</summary>
+    /// <summary>按当前配置模式与设备拓扑计算实际锁定范围，并发布到当前输入后端。</summary>
     private void ApplyScope()
     {
-        LockPolicy.LockScope scope = RawDeviceManager.ResolveEffectiveScope(AppSettings.LockMode);
-
-        // Raw Input 不可用时无法区分单块键盘：分流会退化成"全部放行"，等于假锁。
-        // 此时强制全锁，宁可锁全部也能真正锁住；托盘状态会明确提示识别不可用。
-        if (!KeyboardHook.IsRawInputAvailable)
-            scope = LockPolicy.LockScope.AllKeyboards;
+        // 免驱动模式无法区分单块键盘：必须强制全部键盘，绝不制造「已选仅锁内置」的假象。
+        LockPolicy.LockScope scope = RawDeviceManager.ResolveEffectiveScope(
+            AppSettings.LockMode, KeyboardHook.IsPerDeviceRoutingAvailable);
 
         KeyboardHook.SetScope(scope);
     }
@@ -768,6 +824,7 @@ public class KeyboardLockForm : Form
             return;
 
         panelView.Scope = KeyboardHook.CurrentScope;
+        panelView.PerDeviceSupported = KeyboardHook.IsPerDeviceRoutingAvailable;
 
         if (!hookAvailable)
             panelView.State = AluPanelState.Unavailable;

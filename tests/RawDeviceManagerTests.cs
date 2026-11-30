@@ -1,5 +1,5 @@
-// RawDeviceManager 设备分类 / 拓扑策略 / Raw Input 环形队列测试。
-// 纯函数 + 内存队列，不枚举真实设备、不安装任何钩子。
+// RawDeviceManager 设备分类 / 硬件 ID 归属 / 拓扑策略测试。
+// 纯函数 + 内存快照，不枚举真实设备、不安装任何钩子。
 using System;
 using System.Collections.Generic;
 
@@ -25,23 +25,21 @@ internal static class RawDeviceManagerTests
             Case("R6 复合多媒体 USB 键盘 MI_00 / MI_01 归类 External", TestUsbComposite),
             Case("R7 传统蓝牙 BTHENUM 键盘归类 External", TestBluetoothClassic),
             Case("R8 低功耗蓝牙 BTHLEDEVICE 键盘归类 External", TestBluetoothLe),
-            Case("R9 远程桌面 ROOT\\RDP_KBD 归类 Virtual", TestRemoteDesktop),
-            Case("R10 VID_0000 虚拟键盘归类 Virtual", TestVirtualVid0000),
-            Case("R11 异常路径/空祖先链不崩溃，未知设备安全回退 Unknown", TestUnknownFallback),
-            Case("R12 接口路径规范化为 Device Instance ID", TestNormalizePath),
-            Case("R13 Auto：仅内置 -> AllKeyboards；内置+外接 -> BuiltInOnly；仅外接 -> AllKeyboards", TestAutoScope),
-            Case("R14 显式模式 BuiltInOnly / AllKeyboards / ExternalOnly 解析正确", TestExplicitScope),
-            Case("R15 分流判定：BuiltInOnly 放行外接/虚拟/未知，ExternalOnly 反之", TestShouldBlockMatrix),
-            Case("R16 外接键盘热插拔改变 Auto 生效范围（插上→仅锁内置，拔掉→全锁）", TestHotplugAutoTransition),
-            Case("R17 环形队列 40ms 窗口内精确匹配，窗口外不匹配", TestRingWindow),
-            Case("R18 环形队列区分 KEYDOWN / KEYUP", TestRingUpDown),
-            Case("R19 同一扫描码多条记录时返回最新一条", TestRingNewestWins),
-            Case("R20 IME 改写 vk 为 0xE5 时退化为扫描码匹配", TestRingImeFallback),
-            Case("R21 环形队列容量 32，旧事件被覆盖后不再命中", TestRingCapacity),
-            Case("R22 49.7 天时间戳回绕下 40ms 匹配仍正确", TestRingTickWrap),
-            Case("R23 Clear 后队列为空", TestRingClear),
-            Case("R24 Raw Input 时间戳比 now 晚 1~20ms 仍能匹配", TestRingNegativeSkew),
-            Case("R25 49.7 天回绕下正负偏移 ±40ms 边界", TestRingSignedWrap),
+            Case("R9 裸蓝牙 LE GATT 服务路径 HID\\{00001812-... 归类 External", TestBareBleGatt),
+            Case("R10 远程桌面 ROOT\\RDP_KBD 归类 Virtual", TestRemoteDesktop),
+            Case("R11 VID_0000 虚拟键盘归类 Virtual", TestVirtualVid0000),
+            Case("R12 异常路径/空祖先链不崩溃，未知设备安全回退 Unknown", TestUnknownFallback),
+            Case("R13 接口路径规范化为 Device Instance ID", TestNormalizePath),
+            Case("R14 Auto：仅内置 -> AllKeyboards；内置+外接 -> BuiltInOnly；仅外接 -> AllKeyboards", TestAutoScope),
+            Case("R15 显式模式 BuiltInOnly / AllKeyboards / ExternalOnly 解析正确", TestExplicitScope),
+            Case("R16 分流判定：BuiltInOnly 放行外接/虚拟/未知，ExternalOnly 反之", TestShouldBlockMatrix),
+            Case("R17 外接键盘热插拔改变 Auto 生效范围（插上→仅锁内置，拔掉→全锁）", TestHotplugAutoTransition),
+            Case("R18 真机样本 ACPI\\HPQ8002 硬件 ID 通过快照前缀继承 BuiltIn", TestHardwareIdAcpiPrefix),
+            Case("R19 复合 USB 硬件 ID 通过 VID/PID + MI 继承快照 External", TestHardwareIdUsbComposite),
+            Case("R20 蓝牙 LE 硬件 ID 通过 GATT 服务 + VID/PID 继承快照 External", TestHardwareIdBle),
+            Case("R21 无快照时硬件 ID 按纯字符串规则回退分类", TestHardwareIdFallback),
+            Case("R22 内置厂商前缀不得被同 VID/PID 的外部硬件 ID 误继承", TestHardwareIdBuiltInGuard),
+            Case("R23 免驱动后端强制 AllKeyboards；驱动就绪才按偏好分流", TestBackendAwareScope),
         };
 
         foreach (var t in tests)
@@ -112,6 +110,12 @@ internal static class RawDeviceManagerTests
     {
         Check(Classify(@"HID\VID_05AC&PID_0220\1", new[] { @"BTHLEDEVICE\{00001812-0000-1000-8000-00805F9B34FB}\8" })
             == LockPolicy.RawKeyboardKind.External, "BTHLEDEVICE keyboard");
+    }
+
+    private static void TestBareBleGatt()
+    {
+        Check(Classify(@"\\?\HID#{00001812-0000-1000-8000-00805F9B34FB}_Dev_VID&02045E_PID&4002_REV&0110&Col01#9&2f1a2b3c&0&0000#{884b96c3-26f0-4cf0-9a3b-1e2d3c4b5a69}", null)
+            == LockPolicy.RawKeyboardKind.External, "bare BLE GATT path without ancestors must be External");
     }
 
     private static void TestRemoteDesktop()
@@ -186,112 +190,94 @@ internal static class RawDeviceManagerTests
         Check(LockPolicy.ResolveScope(mode, true, false) == LockPolicy.LockScope.AllKeyboards, "external unplugged -> all");
     }
 
-    private static void TestRingWindow()
+    private static void TestHardwareIdAcpiPrefix()
     {
-        RawEventRing ring = new RawEventRing();
-        ring.Push(0x41, 0x1E, false, LockPolicy.RawKeyboardKind.BuiltIn, 1000);
+        RawDeviceManager.DeviceInfo[] snapshot = new[]
+        {
+            Device(@"ACPI\HPQ8002\4&263F72BB&0", LockPolicy.RawKeyboardKind.BuiltIn)
+        };
 
-        Check(ring.Find(0x41, 0x1E, false, 1000, 40) == LockPolicy.RawKeyboardKind.BuiltIn, "same tick");
-        Check(ring.Find(0x41, 0x1E, false, 1040, 40) == LockPolicy.RawKeyboardKind.BuiltIn, "40ms boundary");
-        Check(ring.Find(0x41, 0x1E, false, 1041, 40) == LockPolicy.RawKeyboardKind.Unknown, "41ms outside window");
-        Check(ring.Find(0x42, 0x1E, false, 1000, 40) == LockPolicy.RawKeyboardKind.Unknown, "vk mismatch");
-        Check(ring.Find(0x41, 0x1F, false, 1000, 40) == LockPolicy.RawKeyboardKind.Unknown, "scan mismatch");
+        Check(RawDeviceManager.ClassifyHardwareId(@"ACPI\HPQ8002", snapshot) == LockPolicy.RawKeyboardKind.BuiltIn,
+            "driver hardware id must inherit BuiltIn from the matching ACPI instance");
+        Check(RawDeviceManager.ClassifyHardwareId(@"\\?\ACPI#HPQ8002#4&263F72BB&0#{x}", snapshot)
+            == LockPolicy.RawKeyboardKind.BuiltIn, "raw interface path hardware id must also match");
+        Check(RawDeviceManager.ClassifyHardwareId(@"ACPI\PNP0303", snapshot) == LockPolicy.RawKeyboardKind.BuiltIn,
+            "unmatched ACPI keyboard still classifies as BuiltIn by string rule");
     }
 
-    private static void TestRingUpDown()
+    private static void TestHardwareIdUsbComposite()
     {
-        RawEventRing ring = new RawEventRing();
-        ring.Push(0x41, 0x1E, false, LockPolicy.RawKeyboardKind.BuiltIn, 500);
-        Check(ring.Find(0x41, 0x1E, true, 500, 40) == LockPolicy.RawKeyboardKind.Unknown, "down must not match up");
-        ring.Push(0x41, 0x1E, true, LockPolicy.RawKeyboardKind.External, 510);
-        Check(ring.Find(0x41, 0x1E, true, 510, 40) == LockPolicy.RawKeyboardKind.External, "up matches up");
+        RawDeviceManager.DeviceInfo[] snapshot = new[]
+        {
+            Device(@"HID\VID_046D&PID_C332&MI_00\7&1f2e3d4c&0&0000", LockPolicy.RawKeyboardKind.External)
+        };
+
+        Check(RawDeviceManager.ClassifyHardwareId(@"HID\VID_046D&PID_C332&REV_2401&MI_00", snapshot)
+            == LockPolicy.RawKeyboardKind.External, "composite USB hardware id must inherit External");
+        Check(RawDeviceManager.ClassifyHardwareId(@"HID\VID_046D&PID_C332&REV_2401&MI_01", snapshot)
+            == LockPolicy.RawKeyboardKind.External, "same VID/PID with different MI may still inherit External");
     }
 
-    private static void TestRingNewestWins()
+    private static void TestHardwareIdBle()
     {
-        RawEventRing ring = new RawEventRing();
-        ring.Push(0x41, 0x1E, false, LockPolicy.RawKeyboardKind.BuiltIn, 1000);
-        ring.Push(0x41, 0x1E, false, LockPolicy.RawKeyboardKind.External, 1010);
-        Check(ring.Find(0x41, 0x1E, false, 1010, 40) == LockPolicy.RawKeyboardKind.External, "newest wins");
+        RawDeviceManager.DeviceInfo[] snapshot = new[]
+        {
+            Device(@"HID\{00001812-0000-1000-8000-00805F9B34FB}_Dev_VID&02045E_PID&4002_REV&0110&Col01\9&2f1a2b3c&0&0000",
+                LockPolicy.RawKeyboardKind.External)
+        };
+
+        Check(RawDeviceManager.ClassifyHardwareId(
+                @"HID\{00001812-0000-1000-8000-00805F9B34FB}_Dev_VID&02045E_PID&4002_REV&0110", snapshot)
+            == LockPolicy.RawKeyboardKind.External, "BLE GATT hardware id must inherit External");
+        Check(RawDeviceManager.ClassifyHardwareId(
+                @"HID\{00001812-0000-1000-8000-00805F9B34FB}_Dev_VID&02045E_PID&4002_REV&0110",
+                new RawDeviceManager.DeviceInfo[0]) == LockPolicy.RawKeyboardKind.External,
+            "BLE GATT id must classify External even without a snapshot");
     }
 
-    private static void TestRingImeFallback()
+    private static void TestHardwareIdFallback()
     {
-        RawEventRing ring = new RawEventRing();
-        ring.Push(0x41, 0x1E, false, LockPolicy.RawKeyboardKind.BuiltIn, 1000);
-        Check(ring.Find(0xE5, 0x1E, false, 1000, 40) == LockPolicy.RawKeyboardKind.BuiltIn, "VK_PROCESSKEY scan fallback");
+        Check(RawDeviceManager.ClassifyHardwareId(@"ACPI\HPQ8002", null) == LockPolicy.RawKeyboardKind.BuiltIn,
+            "no snapshot: ACPI laptop keyboard -> BuiltIn");
+        Check(RawDeviceManager.ClassifyHardwareId(@"ACPI\PNP0303", null) == LockPolicy.RawKeyboardKind.BuiltIn,
+            "no snapshot: PNP0303 -> BuiltIn");
+        Check(RawDeviceManager.ClassifyHardwareId(@"USB\VID_046D&PID_C31C", null) == LockPolicy.RawKeyboardKind.External,
+            "no snapshot: USB keyboard -> External");
+        Check(RawDeviceManager.ClassifyHardwareId(@"HID\VID_046D&PID_C31C&MI_00", null) == LockPolicy.RawKeyboardKind.External,
+            "no snapshot: HID VID keyboard -> External");
+        Check(RawDeviceManager.ClassifyHardwareId(@"HID\{00001812-0000-1000-8000-00805F9B34FB}_Dev_VID&02045E_PID&4002", null)
+            == LockPolicy.RawKeyboardKind.External, "no snapshot: BLE GATT -> External");
+        Check(RawDeviceManager.ClassifyHardwareId(@"SOMEBUS\FOO", null) == LockPolicy.RawKeyboardKind.Unknown,
+            "no snapshot: unknown hardware -> Unknown");
+        Check(RawDeviceManager.ClassifyHardwareId(null, null) == LockPolicy.RawKeyboardKind.Unknown,
+            "null hardware id -> Unknown");
+        Check(RawDeviceManager.ClassifyHardwareId("   ", null) == LockPolicy.RawKeyboardKind.Unknown,
+            "blank hardware id -> Unknown");
     }
 
-    private static void TestRingCapacity()
+    private static void TestHardwareIdBuiltInGuard()
     {
-        RawEventRing ring = new RawEventRing();
-        for (int i = 0; i < RawEventRing.Capacity; i++)
-            ring.Push(0x41 + i, 0x10 + i, false, LockPolicy.RawKeyboardKind.BuiltIn, 1000);
+        RawDeviceManager.DeviceInfo[] snapshot = new[]
+        {
+            Device(@"HID\MSFT0001&VID_046D&PID_C332\1", LockPolicy.RawKeyboardKind.BuiltIn)
+        };
 
-        Check(ring.Find(0x41, 0x10, false, 1000, 40) == LockPolicy.RawKeyboardKind.BuiltIn, "first retained");
-
-        ring.Push(0x60, 0x20, false, LockPolicy.RawKeyboardKind.External, 1000);
-        Check(ring.Find(0x41, 0x10, false, 1000, 40) == LockPolicy.RawKeyboardKind.Unknown, "oldest evicted at capacity+1");
-        Check(ring.Find(0x60, 0x20, false, 1000, 40) == LockPolicy.RawKeyboardKind.External, "newest retained");
+        Check(RawDeviceManager.ClassifyHardwareId(@"HID\VID_046D&PID_C332&MI_00", snapshot)
+            == LockPolicy.RawKeyboardKind.External,
+            "built-in vendor prefix must not inherit across to an external hardware id");
     }
 
-    private static void TestRingTickWrap()
+    private static void TestBackendAwareScope()
     {
-        RawEventRing ring = new RawEventRing();
-        ring.Push(0x41, 0x1E, false, LockPolicy.RawKeyboardKind.External, uint.MaxValue - 10);
-        Check(ring.Find(0x41, 0x1E, false, 20, 40) == LockPolicy.RawKeyboardKind.External, "wrap age = 31ms");
-        Check(ring.Find(0x41, 0x1E, false, 40, 40) == LockPolicy.RawKeyboardKind.Unknown, "wrap age = 51ms");
+        Check(LockPolicy.ResolveEffectiveScope(LockPolicy.LockMode.BuiltInOnly, true, true, false)
+            == LockPolicy.LockScope.AllKeyboards, "no-driver scope must be forced to AllKeyboards");
+        Check(LockPolicy.ResolveEffectiveScope(LockPolicy.LockMode.BuiltInOnly, true, true, true)
+            == LockPolicy.LockScope.BuiltInOnly, "driver scope must honour the preference");
     }
 
-    private static void TestRingNegativeSkew()
+    private static RawDeviceManager.DeviceInfo Device(string instanceId, LockPolicy.RawKeyboardKind kind)
     {
-        RawEventRing ring = new RawEventRing();
-        ring.Push(0x41, 0x1E, false, LockPolicy.RawKeyboardKind.BuiltIn, 1001);
-        Check(ring.Find(0x41, 0x1E, false, 1000, 40) == LockPolicy.RawKeyboardKind.BuiltIn,
-            "raw event 1ms later than hook must still match");
-
-        ring.Clear();
-        ring.Push(0x41, 0x1E, false, LockPolicy.RawKeyboardKind.BuiltIn, 1005);
-        Check(ring.Find(0x41, 0x1E, false, 1000, 40) == LockPolicy.RawKeyboardKind.BuiltIn,
-            "raw event 5ms later than hook must still match");
-
-        ring.Clear();
-        ring.Push(0x41, 0x1E, false, LockPolicy.RawKeyboardKind.External, 1020);
-        Check(ring.Find(0x41, 0x1E, false, 1000, 40) == LockPolicy.RawKeyboardKind.External,
-            "raw event 20ms later than hook must still match");
-
-        ring.Clear();
-        ring.Push(0x41, 0x1E, false, LockPolicy.RawKeyboardKind.External, 1041);
-        Check(ring.Find(0x41, 0x1E, false, 1000, 40) == LockPolicy.RawKeyboardKind.Unknown,
-            "raw event 41ms later must be outside the window");
-    }
-
-    private static void TestRingSignedWrap()
-    {
-        RawEventRing ring = new RawEventRing();
-        ring.Push(0x41, 0x1E, false, LockPolicy.RawKeyboardKind.BuiltIn, 10);
-        Check(ring.Find(0x41, 0x1E, false, uint.MaxValue - 5, 40) == LockPolicy.RawKeyboardKind.BuiltIn,
-            "wrap: event 16ms in the future must match");
-
-        ring.Clear();
-        ring.Push(0x41, 0x1E, false, LockPolicy.RawKeyboardKind.BuiltIn, uint.MaxValue - 10);
-        Check(ring.Find(0x41, 0x1E, false, 20, 40) == LockPolicy.RawKeyboardKind.BuiltIn,
-            "wrap: event 31ms in the past must match");
-
-        ring.Clear();
-        ring.Push(0x41, 0x1E, false, LockPolicy.RawKeyboardKind.External, 100);
-        Check(ring.Find(0x41, 0x1E, false, 60, 40) == LockPolicy.RawKeyboardKind.External,
-            "negative 40ms boundary must match");
-        Check(ring.Find(0x41, 0x1E, false, 59, 40) == LockPolicy.RawKeyboardKind.Unknown,
-            "negative 41ms must be outside the window");
-    }
-
-    private static void TestRingClear()
-    {
-        RawEventRing ring = new RawEventRing();
-        ring.Push(0x41, 0x1E, false, LockPolicy.RawKeyboardKind.BuiltIn, 1000);
-        ring.Clear();
-        Check(ring.Find(0x41, 0x1E, false, 1000, 40) == LockPolicy.RawKeyboardKind.Unknown, "cleared ring must be empty");
+        return new RawDeviceManager.DeviceInfo(IntPtr.Zero, instanceId, instanceId, kind, 1, 1);
     }
 
     private static LockPolicy.RawKeyboardKind Classify(string raw, params string[] ancestors)
@@ -308,7 +294,10 @@ internal static class RawDeviceManagerTests
             + " External=" + RawDeviceManager.ExternalCount
             + " Virtual=" + RawDeviceManager.VirtualCount
             + " Unknown=" + RawDeviceManager.UnknownCount);
-        Console.WriteLine("Scope(Auto)=" + RawDeviceManager.ResolveEffectiveScope(LockPolicy.LockMode.Auto));
+        Console.WriteLine("Scope(Auto, driver ready)= "
+            + RawDeviceManager.ResolveEffectiveScope(LockPolicy.LockMode.Auto, true));
+        Console.WriteLine("Scope(Auto, no driver)= "
+            + RawDeviceManager.ResolveEffectiveScope(LockPolicy.LockMode.Auto, false));
 
         RawDeviceManager.DeviceInfo[] devices = RawDeviceManager.GetSnapshot();
         for (int i = 0; i < devices.Length; i++)

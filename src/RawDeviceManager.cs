@@ -86,10 +86,13 @@ internal static class RawDeviceManager
     /// <summary>当前已知设备数量（快照长度）。</summary>
     public static int DeviceCount { get { return Volatile.Read(ref devices).Length; } }
 
-    /// <summary>按配置模式与当前拓扑解析实际生效范围。</summary>
-    public static LockPolicy.LockScope ResolveEffectiveScope(LockPolicy.LockMode mode)
+    /// <summary>
+    /// 按配置模式、当前拓扑与输入后端能力解析实际生效范围。
+    /// 免驱动模式无法区分物理键盘来源，必须强制「全部键盘」，绝不制造只锁某类的假象。
+    /// </summary>
+    public static LockPolicy.LockScope ResolveEffectiveScope(LockPolicy.LockMode mode, bool perDeviceRoutingAvailable)
     {
-        return LockPolicy.ResolveScope(mode, HasBuiltIn, HasExternal);
+        return LockPolicy.ResolveEffectiveScope(mode, HasBuiltIn, HasExternal, perDeviceRoutingAvailable);
     }
 
     /// <summary>热路径查询：设备句柄对应的键盘类别；未登记返回 Unknown，绝不分配。</summary>
@@ -200,7 +203,8 @@ internal static class RawDeviceManager
         if (ChainContains(raw, ancestorDeviceIds, "BTHENUM")
             || ChainContains(raw, ancestorDeviceIds, "BTHLEDEVICE")
             || ChainContains(raw, ancestorDeviceIds, "BTHHFENUM")
-            || ChainContains(raw, ancestorDeviceIds, "BTH\\"))
+            || ChainContains(raw, ancestorDeviceIds, "BTH\\")
+            || ChainContains(raw, ancestorDeviceIds, "HID\\{00001812-"))
             return LockPolicy.RawKeyboardKind.External;
 
         if (ChainContains(raw, ancestorDeviceIds, "USB\\")
@@ -249,6 +253,143 @@ internal static class RawDeviceManager
 
         value = value.Replace('#', '\\');
         return value.TrimEnd('\\');
+    }
+
+    /// <summary>
+    /// 纯函数：把 Interception 驱动返回的硬件 ID 归类为内置 / 外接 / 虚拟 / 未知。
+    ///
+    /// 驱动层只给硬件 ID（例如 <c>ACPI\HPQ8002</c>、<c>HID\VID_046D&amp;PID_C332&amp;REV_...&amp;MI_00</c>、
+    /// <c>HID\{00001812-...}_Dev_VID&amp;...&amp;PID_...</c>），不带设备实例后缀。优先在 Raw Input 快照里
+    /// 找到同一物理设备并复用它的完整祖先链结论；找不到时再退回纯字符串分类。
+    /// </summary>
+    internal static LockPolicy.RawKeyboardKind ClassifyHardwareId(string hardwareId, DeviceInfo[] snapshot)
+    {
+        string normalized = NormalizeDevicePath(hardwareId).Trim();
+        if (normalized.Length == 0)
+            return LockPolicy.RawKeyboardKind.Unknown;
+
+        if (snapshot != null)
+        {
+            for (int i = 0; i < snapshot.Length; i++)
+            {
+                DeviceInfo info = snapshot[i];
+                if (info == null)
+                    continue;
+
+                string instanceId = NormalizeDevicePath(info.InstanceId).Trim();
+                if (instanceId.Length == 0)
+                    continue;
+
+                if (IsSamePhysicalDevice(instanceId, normalized))
+                    return info.Kind;
+            }
+        }
+
+        return ClassifyDevice(normalized, null, 0, 0);
+    }
+
+    /// <summary>
+    /// 判断快照里的设备实例 ID 与驱动硬件 ID 是否指向同一块物理键盘。
+    /// 依次尝试：前缀包含、蓝牙 LE GATT 服务 + 同一 VID/PID、同一 VID/PID + 同一接口段。
+    /// 内置厂商前缀（MSFT/INT/ITE/SYNA/ELAN/ALPS）不参与 VID/PID 弱匹配，避免把内置键盘认成外接。
+    /// </summary>
+    private static bool IsSamePhysicalDevice(string instanceId, string hardwareId)
+    {
+        if (instanceId.StartsWith(hardwareId, StringComparison.OrdinalIgnoreCase)
+            || hardwareId.StartsWith(instanceId, StringComparison.OrdinalIgnoreCase))
+            return true;
+
+        bool blePair = IsBleServicePath(instanceId) && IsBleServicePath(hardwareId);
+        if (blePair)
+        {
+            string instanceVidPid;
+            string hardwareVidPid;
+            if (TryExtractVidPid(instanceId, out instanceVidPid)
+                && TryExtractVidPid(hardwareId, out hardwareVidPid)
+                && string.Equals(instanceVidPid, hardwareVidPid, StringComparison.OrdinalIgnoreCase))
+                return true;
+
+            // 无 VID/PID 的裸 GATT 路径：同一服务前缀已经在前面的 StartsWith 分支覆盖；
+            // 走到这里说明设备身份不足以确认，宁可回退纯字符串分类。
+            return false;
+        }
+
+        if (IsBuiltInVendorPath(instanceId) != IsBuiltInVendorPath(hardwareId))
+            return false;
+
+        string leftVidPid;
+        string rightVidPid;
+        if (!TryExtractVidPid(instanceId, out leftVidPid)
+            || !TryExtractVidPid(hardwareId, out rightVidPid)
+            || !string.Equals(leftVidPid, rightVidPid, StringComparison.OrdinalIgnoreCase))
+            return false;
+
+        string leftInterface = ExtractInterfaceSegment(instanceId);
+        string rightInterface = ExtractInterfaceSegment(hardwareId);
+        return leftInterface.Length == 0
+            || rightInterface.Length == 0
+            || string.Equals(leftInterface, rightInterface, StringComparison.OrdinalIgnoreCase);
+    }
+
+    private static bool IsBleServicePath(string path)
+    {
+        return path.IndexOf("HID\\{00001812-", StringComparison.OrdinalIgnoreCase) >= 0
+            || path.IndexOf("BTHLEDEVICE", StringComparison.OrdinalIgnoreCase) >= 0;
+    }
+
+    private static bool IsBuiltInVendorPath(string path)
+    {
+        return path.IndexOf("HID\\MSFT", StringComparison.OrdinalIgnoreCase) >= 0
+            || path.IndexOf("HID\\INT", StringComparison.OrdinalIgnoreCase) >= 0
+            || path.IndexOf("HID\\ITE", StringComparison.OrdinalIgnoreCase) >= 0
+            || path.IndexOf("HID\\SYNA", StringComparison.OrdinalIgnoreCase) >= 0
+            || path.IndexOf("HID\\SYN", StringComparison.OrdinalIgnoreCase) >= 0
+            || path.IndexOf("HID\\ELAN", StringComparison.OrdinalIgnoreCase) >= 0
+            || path.IndexOf("HID\\ALPS", StringComparison.OrdinalIgnoreCase) >= 0;
+    }
+
+    private static bool TryExtractVidPid(string path, out string token)
+    {
+        token = null;
+        int vid = path.IndexOf("VID_", StringComparison.OrdinalIgnoreCase);
+        if (vid < 0)
+            return false;
+
+        int pid = path.IndexOf("PID_", vid, StringComparison.OrdinalIgnoreCase);
+        if (pid < 0)
+            return false;
+
+        int end = pid + 4;
+        while (end < path.Length && IsHexDigit(path[end]))
+            end++;
+
+        int vidEnd = vid + 4;
+        while (vidEnd < path.Length && IsHexDigit(path[vidEnd]))
+            vidEnd++;
+        if (vidEnd - vid != 8) // "VID_" + 4 位十六进制
+            return false;
+
+        token = path.Substring(vid, end - vid);
+        return true;
+    }
+
+    private static string ExtractInterfaceSegment(string path)
+    {
+        int mi = path.IndexOf("&MI_", StringComparison.OrdinalIgnoreCase);
+        if (mi < 0)
+            return string.Empty;
+
+        int end = mi + 4;
+        while (end < path.Length && IsHexDigit(path[end]))
+            end++;
+        return path.Substring(mi, end - mi);
+    }
+
+    private static bool IsHexDigit(char c)
+    {
+        return (c >= '0' && c <= '9')
+            || (c >= 'a' && c <= 'f')
+            || (c >= 'A' && c <= 'F');
     }
 
     private static bool ChainContains(string raw, string[] ancestors, string needle)
@@ -408,104 +549,5 @@ internal static class RawDeviceManager
         catch
         {
         }
-    }
-}
-
-/// <summary>
-/// WM_INPUT 环形队列：钩子线程在每次按键回调里把已排队的原始键盘事件压入，
-/// 再按 (扫描码/虚拟键, 按下/抬起) 在最近 40ms 窗口内匹配出设备类别。
-/// 固定容量、结构体数组、零堆分配；找不到时回退 Unknown（策略按外接放行，不锁死主键盘）。
-/// </summary>
-internal sealed class RawEventRing
-{
-    public const int Capacity = 32;
-
-    private struct Slot
-    {
-        public int VKey;
-        public int MakeCode;
-        public bool IsUp;
-        public LockPolicy.RawKeyboardKind Kind;
-        public uint TimestampMs;
-        public uint Sequence;
-    }
-
-    private readonly Slot[] slots = new Slot[Capacity];
-    private int head;
-    private uint sequence;
-
-    public void Clear()
-    {
-        Array.Clear(slots, 0, slots.Length);
-        head = 0;
-        sequence = 0;
-    }
-
-    public void Push(int vk, int makeCode, bool isUp, LockPolicy.RawKeyboardKind kind, uint time)
-    {
-        sequence++;
-        Slot slot = new Slot();
-        slot.VKey = vk;
-        slot.MakeCode = makeCode;
-        slot.IsUp = isUp;
-        slot.Kind = kind;
-        slot.TimestampMs = time;
-        slot.Sequence = sequence;
-        slots[head] = slot;
-        head = (head + 1) % Capacity;
-    }
-
-    /// <summary>
-    /// 在最近 windowMs 内查找与本次钩子事件匹配的原始事件。优先 vk+扫描码精确匹配；
-    /// IME 会把 vk 改成 VK_PROCESSKEY(0xE5)，此时退化为扫描码匹配。返回最新的一条。
-    /// </summary>
-    public LockPolicy.RawKeyboardKind Find(int vk, int scanCode, bool isUp, uint now, uint windowMs)
-    {
-        LockPolicy.RawKeyboardKind kind;
-        TryFind(vk, scanCode, isUp, now, windowMs, out kind);
-        return kind;
-    }
-
-    /// <summary>与 <see cref="Find"/> 相同，但用返回值区分「命中 Unknown 设备」与「窗口内没有记录」。</summary>
-    public bool TryFind(int vk, int scanCode, bool isUp, uint now, uint windowMs,
-        out LockPolicy.RawKeyboardKind kind)
-    {
-        int scan = scanCode & 0xFF;
-        uint bestSequence = 0;
-        LockPolicy.RawKeyboardKind bestKind = LockPolicy.RawKeyboardKind.Unknown;
-
-        for (int i = 0; i < Capacity; i++)
-        {
-            int index = head - 1 - i;
-            if (index < 0)
-                index += Capacity;
-
-            Slot slot = slots[index];
-            if (slot.Sequence == 0 || slot.IsUp != isUp)
-                continue;
-
-            // 有符号差值：允许 Raw Input 与钩子时间戳有 ±window 的微小正负偏移，
-            // 同时天然免疫 49.7 天回绕（uint 差值转 int 后仍落在 [-window, window]）。
-            int window = (int)windowMs;
-            int diff = unchecked((int)(now - slot.TimestampMs));
-            if (diff < -window || diff > window)
-                continue;
-
-            bool scanMatches = scan == 0 || slot.MakeCode == scan;
-            bool vkMatches = vk == 0xE5 || slot.VKey == vk;
-            if (!scanMatches)
-                continue;
-            if (!vkMatches)
-                continue;
-
-            if (slot.Sequence > bestSequence)
-            {
-                bestSequence = slot.Sequence;
-                bestKind = slot.Kind;
-            }
-        }
-
-        kind = bestKind;
-        return bestSequence != 0;
     }
 }

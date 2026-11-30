@@ -155,3 +155,30 @@
 - **100 万次按键风暴耗时与卡键数**：`43.2 ns/event，残留 held/passed/swallowed = 0/0/0`
 - **探针 / 锁切换 / 帧数**：`20,160 / 1,400 / 100,000`
 - **最终产出 `dist\KeyboardLock.exe` 大小与版本**：`325,632 B / 3.0.0.0`
+
+---
+
+## v3.1.0 路线 A（双后端内核分流）+ 顶部胶囊修复
+
+### 阶段 A：内核分流与免驱动诚实回退
+- **新增 `src\InterceptionBackend.cs`**：`LoadLibraryW/GetProcAddress` 动态探测 x64 `interception.dll`（同目录 → `%LocalAppData%\KeyboardLock` → 仅 PATH 搜索，避免当前目录 DLL 劫持）；严格 8/20/20 字节 ABI；`CallingConvention.Cdecl` 委托；50ms 超时轮询的 Highest 后台线程；设备类别 `[11]` 缓存 + 拓扑失效；硬件 ID 缓冲启动时一次分配。
+- **扫描码映射**：E0/E1 前缀单独判定（右 Ctrl/Alt、Win/Apps、Delete、Enter、小键盘除号、Pause），其余交给 `MapVirtualKeyExW(MAPVK_VSC_TO_VK_EX)`；`Ctrl+Alt+Delete` 无条件直通，Ctrl/Alt 本身始终送达系统以保证 SAS 前置条件；安全桌面（登录/UAC/锁屏）期间全放行，避免密码框被锁。
+- **`src\KeyboardHook.cs`**：新增 `InputBackendKind` / `ActiveBackend` / `IsPerDeviceRoutingAvailable`；启动先试 Interception，失败无缝回退 `WH_KEYBOARD_LL`；免驱动模式不再解析 `WM_INPUT`，消息窗只注册 `RIDEV_DEVNOTIFY`；删除 `RawEventRing`、`DrainRawInput`、`ResolveKind`、测试桩。
+- **`src\RawDeviceManager.cs`**：删除 `RawEventRing`；补 `HID\{00001812-` BLE GATT 裸路径；新增 `ClassifyHardwareId`（快照前缀继承 / BLE 服务 + VID/PID / VID/PID + MI，内置厂商前缀不跨类继承）。
+- **诚实 UI**：`LockPolicy.ResolveEffectiveScope(..., perDeviceRoutingAvailable)` 在免驱动时强制 `AllKeyboards`；面板 `PerDeviceSupported=false` 时「内置/外接」磨砂下沉 + ⊘ 标记、文字 `#8A93A0`、悬停 6% 白；点击弹驱动引导（可打开官方 Release）；托盘三项标注「需安装 Interception 驱动」且只有「全部」勾选；新增 `scripts\install-interception.ps1`（管理员检查、安装/卸载、复制 x64 DLL、提示重启）。
+
+### 阶段 B：顶部胶囊溢出与双态对称
+- `ExpandedWidth` 272 → **296dp**，高 44dp；主标题槽位取「未锁定/已锁定」较宽者；状态药丸固定 **88×18dp**、文字整块居中；未锁定文案精炼为「键盘已放行」；异常态「检查安全软件」按可用宽度自适应。
+- 导出 `ComputeTagBounds` / `MainText` / `TagText` 供测试断言。
+- **实拍看图修正**：10px 下「置」被网格拟合压成实心块，Tag 字体升至 **11px**（实测 5 字标签宽 ~54px，88dp 药丸左右留白 ≥17px）。
+
+### 阶段 C：测试与门禁
+- `RawDeviceManagerTests` 23 项（R1–R23）：移除环形队列用例，新增真机 `ACPI\HPQ8002` 前缀继承、复合 USB、BLE GATT、内置厂商保护、后端感知范围。
+- 新增 `InterceptionTests` 10 项（X1–X10）：ABI 尺寸/偏移、扩展键映射、Pause 不误判 Ctrl、A-Z/0-9/U、强制 SAS、Modifier 安全、无驱动干净失败、免驱动全锁、引导判定。
+- `AluRenderTests` 23 项：新增 O5 双态严格对称（100%/150%）、O6 全状态文字不溢出/不碰按钮、P1 免驱动禁用态像素、P2 点击转引导。
+- `ProbeWatchdogTests` 移除已废弃的 H12（不再猜测注入设备来源）。
+- 实测：`build.ps1` 0 警告 0 错误；`dotnet build -c Release` 0 警告 0 错误；单测 **50 + 12 + 11 + 23 + Hook + 23 + Perf + Leak + 10** 全绿。
+- 视觉：OSD 展开位图 **320×68**；未锁定/已锁定药丸文字 ink 中心 147 / 146.5 px（≤0.5px 偏差）；免驱动面板「全部」绿点 + 左右 ⊘ 灰字；150% 同样清晰。
+
+### 待收口
+- 连续 2 轮 `run-stress.ps1 --all`；`README.md` 对外更新；`assets` 截图替换；`dist` 同步与 SHA256 核对。

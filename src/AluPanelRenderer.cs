@@ -33,13 +33,24 @@ namespace KeyboardLock.Alu
         private Bitmap scopeCache;
         private LockPolicy.LockScope scopeCacheScope;
         private AluPanelState scopeCacheState;
+        private bool scopeCachePerDevice;
         private float scopeCacheScale = -1f;
         private float visualCacheScale = -1f;
         private ImageAttributes glowAttributes;
         private bool disposed;
 
+        public AluPanelRenderer()
+        {
+            // 现有 288×308 视觉测试默认覆盖三段可直选的完整形态；
+            // 免驱动模式由主窗体显式设为 false。
+            PerDeviceSupported = true;
+        }
+
         public AluPanelState State { get; set; }
         public LockPolicy.LockScope Scope { get; set; }
+
+        /// <summary>当前后端是否支持单键盘分流；false 时「内置 / 外接」呈磨砂禁用态。</summary>
+        public bool PerDeviceSupported { get; set; }
 
         /// <summary>圆盘锁定下沉进度 0..1（180ms 缓动）。</summary>
         public float LockProgress { get; set; }
@@ -135,7 +146,8 @@ namespace KeyboardLock.Alu
                     if (scopeCache != null)
                         g.DrawImageUnscaled(scopeCache,
                             (int)Math.Round(m.ScopeBar.Left), (int)Math.Round(m.ScopeBar.Top));
-                    AluScopeBarPainter.DrawOverlay(g, m, fonts, Scope, State, HoverScopeSegment, LedBreath);
+                    AluScopeBarPainter.DrawOverlay(g, m, fonts, Scope, State, HoverScopeSegment,
+                        LedBreath, PerDeviceSupported);
                 }
 
                 if (c.IntersectsWith(m.WindowTitle))
@@ -270,6 +282,7 @@ namespace KeyboardLock.Alu
             if (scopeCacheScale == metrics.Scale
                 && scopeCacheScope == Scope
                 && scopeCacheState == State
+                && scopeCachePerDevice == PerDeviceSupported
                 && scopeCache != null)
                 return;
 
@@ -277,7 +290,8 @@ namespace KeyboardLock.Alu
             scopeCacheScale = metrics.Scale;
             scopeCacheScope = Scope;
             scopeCacheState = State;
-            scopeCache = AluScopeBarPainter.RenderBaseBitmap(metrics, fonts, Scope, State);
+            scopeCachePerDevice = PerDeviceSupported;
+            scopeCache = AluScopeBarPainter.RenderBaseBitmap(metrics, fonts, Scope, State, PerDeviceSupported);
         }
 
         private void DisposeScopeCache()

@@ -18,11 +18,15 @@ namespace KeyboardLock.Alu
         private AluHitTarget hoverTarget = AluHitTarget.None;
         private AluPanelState state = AluPanelState.Unlocked;
         private float breathPhase;
+        private bool perDeviceSupported = true;
 
         public event EventHandler ToggleRequested;
         public event EventHandler MinimizeRequested;
         public event EventHandler CloseToTrayRequested;
         public event EventHandler DragRequested;
+
+        /// <summary>免驱动模式下点击「内置 / 外接」：请求主窗体给出驱动安装引导。</summary>
+        public event EventHandler PerDeviceGuideRequested;
 
         /// <summary>三段药丸直选：请求切换为对应显式 LockMode。</summary>
         public event Action<LockPolicy.LockMode> ScopeRequested;
@@ -88,6 +92,23 @@ namespace KeyboardLock.Alu
                 if (renderer.Scope == value)
                     return;
                 renderer.Scope = value;
+                Invalidate(renderer.ScopeBounds);
+            }
+        }
+
+        /// <summary>
+        /// 当前后端是否支持按物理设备分流。false 时「内置 / 外接」显示为不可直选的磨砂灰态，
+        /// 点击只弹出驱动引导，绝不改变实际锁定范围。
+        /// </summary>
+        public bool PerDeviceSupported
+        {
+            get { return perDeviceSupported; }
+            set
+            {
+                if (perDeviceSupported == value)
+                    return;
+                perDeviceSupported = value;
+                renderer.PerDeviceSupported = value;
                 Invalidate(renderer.ScopeBounds);
             }
         }
@@ -197,13 +218,13 @@ namespace KeyboardLock.Alu
                     Raise(ToggleRequested);
                     break;
                 case AluHitTarget.ScopeBuiltIn:
-                    RaiseScope(LockPolicy.LockMode.BuiltInOnly);
+                    RaiseScopeOrGuide(LockPolicy.LockMode.BuiltInOnly);
                     break;
                 case AluHitTarget.ScopeAll:
                     RaiseScope(LockPolicy.LockMode.AllKeyboards);
                     break;
                 case AluHitTarget.ScopeExternal:
-                    RaiseScope(LockPolicy.LockMode.ExternalOnly);
+                    RaiseScopeOrGuide(LockPolicy.LockMode.ExternalOnly);
                     break;
             }
         }
@@ -332,11 +353,31 @@ namespace KeyboardLock.Alu
                 handler(this, EventArgs.Empty);
         }
 
+        private static AluHitTarget ToHitTarget(LockPolicy.LockMode mode)
+        {
+            if (mode == LockPolicy.LockMode.BuiltInOnly)
+                return AluHitTarget.ScopeBuiltIn;
+            if (mode == LockPolicy.LockMode.ExternalOnly)
+                return AluHitTarget.ScopeExternal;
+            return AluHitTarget.ScopeAll;
+        }
+
         private void RaiseScope(LockPolicy.LockMode mode)
         {
             Action<LockPolicy.LockMode> handler = ScopeRequested;
             if (handler != null)
                 handler(mode);
+        }
+
+        private void RaiseScopeOrGuide(LockPolicy.LockMode mode)
+        {
+            if (AluScopePolicy.ShouldRequestGuide(perDeviceSupported, ToHitTarget(mode)))
+            {
+                Raise(PerDeviceGuideRequested);
+                return;
+            }
+
+            RaiseScope(mode);
         }
     }
 }

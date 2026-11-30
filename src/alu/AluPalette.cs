@@ -254,12 +254,20 @@ namespace KeyboardLock.Alu
         public static readonly Color ScopeUnselectedBorder = Html("#6A727E");
         public static readonly Color ScopeTextSelected = Html("#1D232B");
         public static readonly Color ScopeTextUnselected = Html("#4B5563");
+        public static readonly Color ScopeDisabledTop = Html("#D2D7DE");
+        public static readonly Color ScopeDisabledMid = Html("#C6CCD4");
+        public static readonly Color ScopeDisabledBottom = Html("#B7BFC9");
+        public static readonly Color ScopeTextDisabled = Html("#8A93A0");
+        public static readonly Color ScopeDisabledShadow = Alpha("#FFFFFF", 0.40);
+        public static readonly Color ScopeDisabledGlyph = Alpha("#6F7887", 0.85);
         public static readonly Color ScopeDotGreen = Html("#10B981");
         public static readonly Color ScopeDotRed = Html("#EF4444");
         public static readonly Color ScopeHoverTint = Alpha("#FFFFFF", 0.30);
+        public static readonly Color ScopeHoverTintDisabled = Alpha("#FFFFFF", 0.06);
 
         public static readonly Color[] ScopeSelectedStops = { ScopeSelectedTop, ScopeSelectedBottom };
         public static readonly Color[] ScopeUnselectedStops = { ScopeUnselectedTop, ScopeUnselectedMid, ScopeUnselectedBottom };
+        public static readonly Color[] ScopeDisabledStops = { ScopeDisabledTop, ScopeDisabledMid, ScopeDisabledBottom };
 
         // ---- 顶部悬浮胶囊 OSD ----
         public static readonly Color OsdShellTop = Alpha("#F6F8FB", 0.94);

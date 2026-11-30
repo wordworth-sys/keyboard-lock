@@ -60,6 +60,18 @@ internal static class LockPolicy
         return (hasBuiltIn && hasExternal) ? LockScope.BuiltInOnly : LockScope.AllKeyboards;
     }
 
+    /// <summary>
+    /// 结合输入后端能力解析实际生效范围。免驱动低级钩子无法区分物理键盘来源，
+    /// 只能锁全部；此时绝不按配置模式假装只锁内置/外接。
+    /// </summary>
+    public static LockScope ResolveEffectiveScope(LockMode mode, bool hasBuiltIn, bool hasExternal,
+        bool perDeviceRoutingAvailable)
+    {
+        if (!perDeviceRoutingAvailable)
+            return LockScope.AllKeyboards;
+        return ResolveScope(mode, hasBuiltIn, hasExternal);
+    }
+
     /// <summary>当前范围下，这类键盘的按键是否应被吞掉。</summary>
     public static bool ShouldBlock(RawKeyboardKind kind, LockScope scope)
     {

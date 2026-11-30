@@ -32,4 +32,16 @@ namespace KeyboardLock.Alu
         /// <summary>范围药丸：仅锁外接。</summary>
         ScopeExternal
     }
+
+    /// <summary>三段药丸的纯交互判定：不依赖 GDI+，面板与测试共用同一套规则。</summary>
+    internal static class AluScopePolicy
+    {
+        /// <summary>免驱动模式只有「全部键盘」可直选；内置/外接点击应弹出驱动引导。</summary>
+        public static bool ShouldRequestGuide(bool perDeviceSupported, AluHitTarget target)
+        {
+            if (perDeviceSupported)
+                return false;
+            return target == AluHitTarget.ScopeBuiltIn || target == AluHitTarget.ScopeExternal;
+        }
+    }
 }

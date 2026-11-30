@@ -31,7 +31,7 @@ namespace KeyboardLock.Alu
 
         /// <summary>把三段一体药丸的基础态渲染到离屏位图，供 120fps 帧直接拷贝。</summary>
         public static Bitmap RenderBaseBitmap(AluMetrics m, AluFonts fonts,
-            LockPolicy.LockScope scope, AluPanelState state)
+            LockPolicy.LockScope scope, AluPanelState state, bool perDeviceSupported)
         {
             int width = Math.Max(1, (int)Math.Ceiling(m.ScopeBar.Width));
             int height = Math.Max(1, (int)Math.Ceiling(m.ScopeBar.Height));
@@ -47,10 +47,11 @@ namespace KeyboardLock.Alu
 
                 RectangleF track = TrackRect(m);
                 float radius = track.Height / 2f;
-                int selectedIndex = ScopeIndex(scope);
+                // 免驱动时实际范围恒为「全部」，选中态固定落在中段，左右呈禁用外观。
+                int selectedIndex = perDeviceSupported ? ScopeIndex(scope) : 1;
 
                 for (int i = 0; i < 3; i++)
-                    DrawSegment(g, m, fonts, track, radius, i, i == selectedIndex, state);
+                    DrawSegment(g, m, fonts, track, radius, i, i == selectedIndex, state, perDeviceSupported);
 
                 DrawDividers(g, track, m.Scale);
 
@@ -63,17 +64,21 @@ namespace KeyboardLock.Alu
 
         /// <summary>动态叠加：未选中段悬停提亮 + 锁定态选中段柔和呼吸光晕。</summary>
         public static void DrawOverlay(Graphics g, AluMetrics m, AluFonts fonts,
-            LockPolicy.LockScope scope, AluPanelState state, int hoverIndex, float ledBreath)
+            LockPolicy.LockScope scope, AluPanelState state, int hoverIndex, float ledBreath,
+            bool perDeviceSupported)
         {
             float s = m.Scale;
             RectangleF track = TrackRect(m);
             float radius = track.Height / 2f;
-            int selectedIndex = ScopeIndex(scope);
+            int selectedIndex = perDeviceSupported ? ScopeIndex(scope) : 1;
 
             if (hoverIndex >= 0 && hoverIndex <= 2 && hoverIndex != selectedIndex)
             {
                 RectangleF hoverRect = SegmentRect(track, hoverIndex);
-                using (SolidBrush hover = new SolidBrush(AluPalette.ScopeHoverTint))
+                bool hoverDisabled = !perDeviceSupported && hoverIndex != 1;
+                using (SolidBrush hover = new SolidBrush(hoverDisabled
+                    ? AluPalette.ScopeHoverTintDisabled
+                    : AluPalette.ScopeHoverTint))
                 using (GraphicsPath path = SegmentPath(hoverRect, radius, hoverIndex))
                     g.FillPath(hover, path);
             }
@@ -124,15 +129,21 @@ namespace KeyboardLock.Alu
         }
 
         private static void DrawSegment(Graphics g, AluMetrics m, AluFonts fonts,
-            RectangleF track, float radius, int index, bool selected, AluPanelState state)
+            RectangleF track, float radius, int index, bool selected, AluPanelState state,
+            bool perDeviceSupported)
         {
             float s = m.Scale;
             RectangleF rect = SegmentRect(track, index);
+            bool disabled = !perDeviceSupported && index != 1;
 
             using (GraphicsPath segPath = SegmentPath(rect, radius, index))
             {
-                Color[] stops = selected ? AluPalette.ScopeSelectedStops : AluPalette.ScopeUnselectedStops;
-                float[] pos = selected ? AluPalette.TwoStopPositions : AluPalette.ThreeStopPositions;
+                Color[] stops = selected
+                    ? AluPalette.ScopeSelectedStops
+                    : (disabled ? AluPalette.ScopeDisabledStops : AluPalette.ScopeUnselectedStops);
+                float[] pos = selected
+                    ? AluPalette.TwoStopPositions
+                    : AluPalette.ThreeStopPositions;
                 using (LinearGradientBrush brush = new LinearGradientBrush(
                     rect, stops[0], stops[stops.Length - 1], LinearGradientMode.Vertical))
                 {
@@ -150,10 +161,16 @@ namespace KeyboardLock.Alu
 
             if (selected)
                 DrawSelectedBevels(g, rect, radius, index, s);
+            else if (disabled)
+            {
+                // 下沉而不是凸起：禁用段没有可按下的高光边缘，视觉上退回凹槽内部。
+                AluSurface.DrawInnerShadowTop(g, rect, radius, Color.FromArgb(52, 23, 32, 44), 3f * s);
+                DrawDisabledBevels(g, rect, radius, index, s);
+            }
             else
                 DrawUnselectedBevels(g, rect, radius, index, s);
 
-            DrawSegmentContent(g, fonts, rect, index, selected, state, s);
+            DrawSegmentContent(g, fonts, rect, index, selected, disabled, state, s);
         }
 
         private static void DrawSelectedBevels(Graphics g, RectangleF rect, float radius, int index, float s)
@@ -245,6 +262,34 @@ namespace KeyboardLock.Alu
             }
         }
 
+        /// <summary>禁用段：只留极浅的顶缘与柔和底影，避免看起来仍可按下的高对比凸起。</summary>
+        private static void DrawDisabledBevels(Graphics g, RectangleF rect, float radius, int index, float s)
+        {
+            using (Pen topLight = new Pen(AluPalette.ScopeDisabledShadow, 0.9f * s))
+            using (Pen botSoft = new Pen(Color.FromArgb(20, 0, 0, 0), 1f * s))
+            {
+                topLight.StartCap = LineCap.Round;
+                topLight.EndCap = LineCap.Round;
+                botSoft.StartCap = LineCap.Round;
+                botSoft.EndCap = LineCap.Round;
+
+                if (index == 0)
+                {
+                    using (GraphicsPath tp = AluSurface.LeftTopArcPath(rect, radius, 0.8f * s))
+                        g.DrawPath(topLight, tp);
+                    using (GraphicsPath bp = AluSurface.LeftBottomArcPath(rect, radius, 0.9f * s))
+                        g.DrawPath(botSoft, bp);
+                }
+                else
+                {
+                    using (GraphicsPath tp = AluSurface.RightTopArcPath(rect, radius, 0.8f * s))
+                        g.DrawPath(topLight, tp);
+                    using (GraphicsPath bp = AluSurface.RightBottomArcPath(rect, radius, 0.9f * s))
+                        g.DrawPath(botSoft, bp);
+                }
+            }
+        }
+
         private static void DrawDividers(Graphics g, RectangleF track, float s)
         {
             float segW = track.Width / 3f;
@@ -261,7 +306,7 @@ namespace KeyboardLock.Alu
         }
 
         private static void DrawSegmentContent(Graphics g, AluFonts fonts,
-            RectangleF rect, int index, bool selected, AluPanelState state, float s)
+            RectangleF rect, int index, bool selected, bool disabled, AluPanelState state, float s)
         {
             string label = SegmentLabel(index);
             RectangleF textRect = rect;
@@ -278,12 +323,42 @@ namespace KeyboardLock.Alu
                 AluSurface.DrawGlow(g, dotRect, dotColor, 0.44, 1.25f);
                 DrawDotCore(g, dotRect, dotColor, s);
             }
+            else if (disabled)
+            {
+                // 前置「不可用」圆形斜杠标记：与可切换的凸起缎面键形成一眼可辨的差别。
+                float glyphSize = 7.2f * s;
+                float glyphGap = 4.2f * s;
+                float labelW = AluText.MeasureWidth(g, label, fonts.ScopeLabel, 0f);
+                float groupW = glyphSize + glyphGap + labelW;
+                float left = rect.Left + (rect.Width - groupW) / 2f;
+                RectangleF glyphRect = new RectangleF(left, rect.Top + (rect.Height - glyphSize) / 2f,
+                    glyphSize, glyphSize);
+                DrawUnavailableGlyph(g, glyphRect, s);
+                textRect = new RectangleF(glyphRect.Right + glyphGap, rect.Top, labelW + 2f * s, rect.Height);
+            }
 
-            Color textColor = selected ? AluPalette.ScopeTextSelected : AluPalette.ScopeTextUnselected;
-            Color shadow = selected ? Color.FromArgb(200, 255, 255, 255) : AluPalette.DialTextShadow;
+            Color textColor = selected
+                ? AluPalette.ScopeTextSelected
+                : (disabled ? AluPalette.ScopeTextDisabled : AluPalette.ScopeTextUnselected);
+            Color shadow = selected
+                ? Color.FromArgb(200, 255, 255, 255)
+                : (disabled ? AluPalette.ScopeDisabledShadow : AluPalette.DialTextShadow);
 
             AluText.Draw(g, label, fonts.ScopeLabel, textColor, textRect,
-                selected ? AluTextAlign.Left : AluTextAlign.Center, 0f, shadow, 1f * s);
+                (selected || disabled) ? AluTextAlign.Left : AluTextAlign.Center, 0f, shadow, 1f * s);
+        }
+
+        /// <summary>禁用段的小圆斜杠标记：柔和、低对比，不抢「全部」选中态的视觉重心。</summary>
+        private static void DrawUnavailableGlyph(Graphics g, RectangleF rect, float s)
+        {
+            using (Pen pen = new Pen(AluPalette.ScopeDisabledGlyph, 1.15f * s))
+            {
+                g.DrawEllipse(pen, rect);
+                float inset = rect.Width * 0.24f;
+                g.DrawLine(pen,
+                    rect.Left + inset, rect.Bottom - inset,
+                    rect.Right - inset, rect.Top + inset);
+            }
         }
 
         private static void DrawDotCore(Graphics g, RectangleF dotRect, Color dotColor, float s)
