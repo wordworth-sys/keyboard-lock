@@ -12,11 +12,12 @@ namespace KeyboardLock.Alu
     }
 
     /// <summary>
-    /// 文字绘制：GDI+ 逐字排版，支持 CSS 的 letter-spacing 与 text-shadow。
-    /// 不用 TextRenderer 是因为它无法设置字间距，状态窗的英文小标签需要字间距。
+    /// 文字绘制：GDI+ 排版，支持 CSS 的 letter-spacing 与 text-shadow。
     ///
-    /// 每个字形只测量一次：测量结果放在线程内的暂存区里，阴影层与正文层共用，
-    /// 不再像之前那样"测一遍宽度、画阴影再逐字测、画正文又逐字测"。
+    /// 度量与绘制必须使用同一套 StringFormat：
+    ///   · 整串绘制使用 GenericDefault 派生格式——它对中文的字形推进与 MeasureString 完全一致；
+    ///   · 只有需要逐字字间距的拉丁铭文（FREE / HOLD / LOCK）才走 GenericTypographic 逐字排版。
+    /// 旧实现全部用 GenericTypographic，测中文时宽度偏小，导致胶囊标签文字被挤压/截断。
     /// </summary>
     internal static class AluText
     {
@@ -25,7 +26,8 @@ namespace KeyboardLock.Alu
 
         [ThreadStatic] private static string[] glyphScratch;
         [ThreadStatic] private static float[] widthScratch;
-        [ThreadStatic] private static StringFormat formatScratch;
+        [ThreadStatic] private static StringFormat wholeFormatScratch;
+        [ThreadStatic] private static StringFormat glyphFormatScratch;
 
         /// <summary>测量一段文字的排版宽度（含字间距）。</summary>
         public static float MeasureWidth(Graphics g, string text, Font font, float letterSpacing)
@@ -33,13 +35,12 @@ namespace KeyboardLock.Alu
             if (string.IsNullOrEmpty(text))
                 return 0f;
 
-            StringFormat format = Format(AluTextAlign.Left);
             if (letterSpacing == 0f)
-                return g.MeasureString(text, font, int.MaxValue, format).Width;
+                return g.MeasureString(text, font, int.MaxValue, WholeFormat(AluTextAlign.Left)).Width;
 
             string[] glyphs;
             float[] widths;
-            return Measure(g, text, font, letterSpacing, format, out glyphs, out widths);
+            return Measure(g, text, font, letterSpacing, GlyphFormat(AluTextAlign.Left), out glyphs, out widths);
         }
 
         /// <summary>
@@ -57,7 +58,7 @@ namespace KeyboardLock.Alu
 
             if (letterSpacing == 0f)
             {
-                StringFormat wholeFormat = Format(align);
+                StringFormat wholeFormat = WholeFormat(align);
                 using (SolidBrush brush = new SolidBrush(shadowColor.A > 0 ? shadowColor : color))
                 {
                     if (shadowColor.A > 0)
@@ -73,7 +74,7 @@ namespace KeyboardLock.Alu
                 return;
             }
 
-            StringFormat glyphFormat = Format(AluTextAlign.Left);
+            StringFormat glyphFormat = GlyphFormat(AluTextAlign.Left);
             string[] glyphs;
             float[] widths;
             float width = Measure(g, text, font, letterSpacing, glyphFormat, out glyphs, out widths);
@@ -109,7 +110,7 @@ namespace KeyboardLock.Alu
             }
         }
 
-        /// <summary>逐字测量，结果写入暂存区并返回总宽（含字间距）。必须使用带 MeasureTrailingSpaces 的 format，否则空格宽度为 0。</summary>
+        /// <summary>逐字测量，结果写入暂存区并返回总宽（含字间距）。</summary>
         private static float Measure(Graphics g, string text, Font font, float letterSpacing, StringFormat format,
             out string[] glyphs, out float[] widths)
         {
@@ -143,23 +144,46 @@ namespace KeyboardLock.Alu
             return total;
         }
 
-        private static StringFormat Format(AluTextAlign align)
+        /// <summary>整串绘制格式：中文宽度与 MeasureString 严格一致。</summary>
+        private static StringFormat WholeFormat(AluTextAlign align)
         {
-            if (formatScratch == null)
+            if (wholeFormatScratch == null)
             {
-                formatScratch = new StringFormat(StringFormat.GenericTypographic);
-                formatScratch.FormatFlags = StringFormatFlags.NoWrap | StringFormatFlags.MeasureTrailingSpaces | StringFormatFlags.NoClip;
-                formatScratch.LineAlignment = StringAlignment.Center;
+                wholeFormatScratch = new StringFormat();
+                wholeFormatScratch.FormatFlags = StringFormatFlags.NoWrap
+                    | StringFormatFlags.MeasureTrailingSpaces
+                    | StringFormatFlags.NoClip;
+                wholeFormatScratch.LineAlignment = StringAlignment.Center;
+                wholeFormatScratch.Trimming = StringTrimming.None;
             }
 
-            if (align == AluTextAlign.Center)
-                formatScratch.Alignment = StringAlignment.Center;
-            else if (align == AluTextAlign.Right)
-                formatScratch.Alignment = StringAlignment.Far;
-            else
-                formatScratch.Alignment = StringAlignment.Near;
+            wholeFormatScratch.Alignment = ToAlignment(align);
+            return wholeFormatScratch;
+        }
 
-            return formatScratch;
+        /// <summary>逐字排版格式：拉丁铭文的字间距精确到亚像素。</summary>
+        private static StringFormat GlyphFormat(AluTextAlign align)
+        {
+            if (glyphFormatScratch == null)
+            {
+                glyphFormatScratch = new StringFormat(StringFormat.GenericTypographic);
+                glyphFormatScratch.FormatFlags = StringFormatFlags.NoWrap
+                    | StringFormatFlags.MeasureTrailingSpaces
+                    | StringFormatFlags.NoClip;
+                glyphFormatScratch.LineAlignment = StringAlignment.Center;
+            }
+
+            glyphFormatScratch.Alignment = ToAlignment(align);
+            return glyphFormatScratch;
+        }
+
+        private static StringAlignment ToAlignment(AluTextAlign align)
+        {
+            if (align == AluTextAlign.Center)
+                return StringAlignment.Center;
+            if (align == AluTextAlign.Right)
+                return StringAlignment.Far;
+            return StringAlignment.Near;
         }
     }
 }

@@ -47,12 +47,23 @@ public class KeyboardLockForm : Form
     private readonly bool silentStart;
 
     private AluPanelView panelView;
+    private AluOsdForm osd;
     private NotifyIcon tray;
     private ContextMenuStrip trayMenu;
     private ToolStripMenuItem mnuToggle;
     private ToolStripMenuItem mnuAutoStart;
+    private ToolStripMenuItem mnuScopeAuto;
+    private ToolStripMenuItem mnuScopeBuiltIn;
+    private ToolStripMenuItem mnuScopeAll;
+    private ToolStripMenuItem mnuScopeExternal;
+    private ToolStripMenuItem mnuScopeStatus;
+    private ToolStripMenuItem mnuOsdAutoHide;
+    private ToolStripMenuItem mnuOsdPinned;
     private Font menuFont;
     private Font menuFontBold;
+    private int deviceRefreshPending;
+    private System.Windows.Forms.Timer hookWatchTimer;
+    private int retryCountdown;
 
     /// <param name="silent">
     /// true 表示开机自启：只驻留托盘、不显示窗口（仍会安装键盘钩子，快捷键照常可用）。
@@ -70,9 +81,7 @@ public class KeyboardLockForm : Form
         BackColor = Color.FromArgb(0xD3, 0xD9, 0xE2);
 
         float scale = GetSystemDpiScale();
-        int w = (int)Math.Round(400 * scale);
-        int h = (int)Math.Round(264 * scale);
-        ClientSize = new Size(w, h);
+        ApplyWindowScale(scale);
 
         // 图标和圆角区域只创建一次：窗口句柄重建时 WinForms 会沿用这两个属性，不会重复分配 GDI 对象。
         try
@@ -83,16 +92,9 @@ public class KeyboardLockForm : Form
         {
         }
 
-        int radius = (int)Math.Round(16 * scale);
-        IntPtr hrgn = CreateRoundRectRgn(0, 0, w + 1, h + 1, radius * 2, radius * 2);
-        if (hrgn != IntPtr.Zero)
-        {
-            Region = Region.FromHrgn(hrgn);
-            DeleteObject(hrgn);
-        }
-
         KeyboardHook.HotkeyToggled += OnHotkeyToggled;
         KeyboardHook.ProbeFaulted += OnProbeFaulted;
+        KeyboardHook.DeviceListChanged += OnDeviceListChanged;
         Shown += OnFormShown;
 
         // 配置必须在第一次装钩子前加载好：口令热更新到状态机，锁定模式稍后由设备拓扑解析。
@@ -111,6 +113,12 @@ public class KeyboardLockForm : Form
         panelView.CloseToTrayRequested += delegate { Hide(); };
         panelView.DragRequested += delegate { StartWindowDrag(); };
         Controls.Add(panelView);
+
+        // 钩子线程存活看护：线程异常退出时 IsRunning 会变 false，这里负责清锁并退避重装。
+        hookWatchTimer = new System.Windows.Forms.Timer();
+        hookWatchTimer.Interval = 2000;
+        hookWatchTimer.Tick += OnHookWatchTick;
+        hookWatchTimer.Start();
     }
 
     /// <summary>用系统原生移动循环拖动窗口（按住 ESC 可取消）。</summary>
@@ -118,6 +126,38 @@ public class KeyboardLockForm : Form
     {
         ReleaseCapture();
         SendMessage(Handle, WM_NCLBUTTONDOWN, HTCAPTION, 0);
+    }
+
+    /// <summary>按当前显示器 DPI 重设客户区尺寸与圆角区域；面板渲染器会自动跟随新尺寸等比重建。</summary>
+    private void ApplyWindowScale(float scale)
+    {
+        if (scale <= 0f)
+            scale = 1f;
+
+        int width = (int)Math.Round(400 * scale);
+        int height = (int)Math.Round(264 * scale);
+        ClientSize = new Size(width, height);
+
+        int radius = (int)Math.Round(16 * scale);
+        IntPtr hrgn = CreateRoundRectRgn(0, 0, width + 1, height + 1, radius * 2, radius * 2);
+        if (hrgn == IntPtr.Zero)
+            return;
+
+        Region newRegion = Region.FromHrgn(hrgn);
+        DeleteObject(hrgn);
+
+        Region oldRegion = Region;
+        Region = newRegion;
+        if (oldRegion != null)
+            oldRegion.Dispose();
+    }
+
+    protected override void OnDpiChanged(DpiChangedEventArgs e)
+    {
+        base.OnDpiChanged(e);
+        ApplyWindowScale(e.DeviceDpiNew / 96f);
+        if (panelView != null)
+            panelView.Invalidate();
     }
 
     private static float GetSystemDpiScale()
@@ -162,6 +202,30 @@ public class KeyboardLockForm : Form
         mnuToggle.Enabled = hookAvailable;
         mnuToggle.Click += delegate { ToggleLock(); };
 
+        ToolStripMenuItem mnuScope = new ToolStripMenuItem("锁定范围");
+        mnuScopeAuto = CreateScopeItem("智能自动 (默认：有外接时仅锁内置)", LockPolicy.LockMode.Auto);
+        mnuScopeBuiltIn = CreateScopeItem("仅锁内置键盘", LockPolicy.LockMode.BuiltInOnly);
+        mnuScopeAll = CreateScopeItem("锁定全部键盘", LockPolicy.LockMode.AllKeyboards);
+        mnuScopeExternal = CreateScopeItem("仅锁外接键盘", LockPolicy.LockMode.ExternalOnly);
+        mnuScopeStatus = new ToolStripMenuItem(string.Empty);
+        mnuScopeStatus.Enabled = false;
+
+        mnuScope.DropDownItems.Add(mnuScopeAuto);
+        mnuScope.DropDownItems.Add(mnuScopeBuiltIn);
+        mnuScope.DropDownItems.Add(mnuScopeAll);
+        mnuScope.DropDownItems.Add(mnuScopeExternal);
+        mnuScope.DropDownItems.Add(new ToolStripSeparator());
+        mnuScope.DropDownItems.Add(mnuScopeStatus);
+
+        ToolStripMenuItem mnuOsd = new ToolStripMenuItem("顶部悬浮胶囊");
+        mnuOsdAutoHide = CreateOsdItem("自动收起 (2.2 秒)", LockPolicy.OsdMode.AutoHide);
+        mnuOsdPinned = CreateOsdItem("锁定时常驻顶部", LockPolicy.OsdMode.PinnedWhileLocked);
+        mnuOsd.DropDownItems.Add(mnuOsdAutoHide);
+        mnuOsd.DropDownItems.Add(mnuOsdPinned);
+
+        ToolStripMenuItem mnuPassphrase = new ToolStripMenuItem("设置紧急盲打口令...");
+        mnuPassphrase.Click += delegate { ShowPassphraseDialog(); };
+
         mnuAutoStart = new ToolStripMenuItem("开机静默启动");
         mnuAutoStart.Checked = AutoStart.IsEnabled;
         mnuAutoStart.Click += delegate { ToggleAutoStart(); };
@@ -172,9 +236,23 @@ public class KeyboardLockForm : Form
         trayMenu.Items.Add(mnuShow);
         trayMenu.Items.Add(mnuToggle);
         trayMenu.Items.Add(new ToolStripSeparator());
+        trayMenu.Items.Add(mnuScope);
+        trayMenu.Items.Add(mnuOsd);
+        trayMenu.Items.Add(mnuPassphrase);
+        trayMenu.Items.Add(new ToolStripSeparator());
         trayMenu.Items.Add(mnuAutoStart);
         trayMenu.Items.Add(new ToolStripSeparator());
         trayMenu.Items.Add(mnuExit);
+
+        // 每次打开菜单都顺手刷新一次设备状态：热插拔通知偶尔会被系统合并，菜单必须是实时的。
+        trayMenu.Opening += delegate
+        {
+            RefreshTopology();
+            ApplyScope();
+            UpdateMenus();
+        };
+
+        UpdateMenus();
 
         tray = new NotifyIcon();
         tray.Icon = Icon;
@@ -187,6 +265,111 @@ public class KeyboardLockForm : Form
             if (e.Button == MouseButtons.Left)
                 ShowFromTray();
         };
+    }
+
+    private ToolStripMenuItem CreateScopeItem(string text, LockPolicy.LockMode mode)
+    {
+        ToolStripMenuItem item = new ToolStripMenuItem(text);
+        item.Click += delegate { SetLockMode(mode); };
+        return item;
+    }
+
+    private ToolStripMenuItem CreateOsdItem(string text, LockPolicy.OsdMode mode)
+    {
+        ToolStripMenuItem item = new ToolStripMenuItem(text);
+        item.Click += delegate { SetOsdMode(mode); };
+        return item;
+    }
+
+    private void SetLockMode(LockPolicy.LockMode mode)
+    {
+        AppSettings.SetLockMode(mode);
+        ApplyScope();
+        UpdateMenus();
+        UpdatePanelState();
+        UpdateTrayText();
+        RefreshOsd();
+    }
+
+    private void SetOsdMode(LockPolicy.OsdMode mode)
+    {
+        AppSettings.SetOsdMode(mode);
+        UpdateMenus();
+        RefreshOsd();
+    }
+
+    private void ShowPassphraseDialog()
+    {
+        using (PassphraseDialog dialog = new PassphraseDialog(AppSettings.Passphrase))
+        {
+            if (dialog.ShowDialog(this) != DialogResult.OK)
+                return;
+
+            bool saved = AppSettings.SetPassphrase(dialog.Passphrase);
+            KeyboardHook.SetPassphrase(AppSettings.Passphrase);
+
+            if (!saved)
+            {
+                MessageBox.Show(
+                    this,
+                    "口令已在本打开的程序中生效，但写入配置文件失败。\n重启后会恢复原口令，请检查程序目录或 LocalAppData 的写权限。",
+                    "键盘锁",
+                    MessageBoxButtons.OK,
+                    MessageBoxIcon.Warning);
+            }
+        }
+    }
+
+    /// <summary>刷新托盘菜单的单选状态与设备状态行。</summary>
+    private void UpdateMenus()
+    {
+        if (mnuScopeAuto == null)
+            return;
+
+        LockPolicy.LockMode mode = AppSettings.LockMode;
+        mnuScopeAuto.Checked = mode == LockPolicy.LockMode.Auto;
+        mnuScopeBuiltIn.Checked = mode == LockPolicy.LockMode.BuiltInOnly;
+        mnuScopeAll.Checked = mode == LockPolicy.LockMode.AllKeyboards;
+        mnuScopeExternal.Checked = mode == LockPolicy.LockMode.ExternalOnly;
+
+        LockPolicy.OsdMode osd = AppSettings.OsdMode;
+        if (mnuOsdAutoHide != null)
+            mnuOsdAutoHide.Checked = osd == LockPolicy.OsdMode.AutoHide;
+        if (mnuOsdPinned != null)
+            mnuOsdPinned.Checked = osd == LockPolicy.OsdMode.PinnedWhileLocked;
+
+        if (mnuToggle != null)
+            mnuToggle.Enabled = hookAvailable;
+
+        if (mnuScopeStatus != null)
+            mnuScopeStatus.Text = BuildDeviceStatus();
+    }
+
+    private string BuildDeviceStatus()
+    {
+        if (!hookAvailable)
+            return "设备：键盘钩子不可用";
+        if (!KeyboardHook.IsRawInputAvailable)
+            return "设备：不能识别来源 · 已按全部键盘锁定";
+
+        int physicalExternal = RawDeviceManager.ExternalCount - RawDeviceManager.VirtualCount;
+        string text = "设备：内置 " + RawDeviceManager.BuiltInCount + " · 外接 " + physicalExternal;
+        if (RawDeviceManager.VirtualCount > 0)
+            text += " · 虚拟 " + RawDeviceManager.VirtualCount;
+        return text + " → " + LockPolicy.ScopeLabel(KeyboardHook.CurrentScope);
+    }
+
+    private void UpdateTrayText()
+    {
+        if (tray == null)
+            return;
+
+        if (!hookAvailable)
+            tray.Text = "键盘锁 · 钩子不可用";
+        else if (!KeyboardHook.IsLocked)
+            tray.Text = "键盘锁 · 未锁定";
+        else
+            tray.Text = "键盘锁 · 已锁定 · " + LockPolicy.ScopeLabel(KeyboardHook.CurrentScope);
     }
 
     protected override CreateParams CreateParams
@@ -224,6 +407,86 @@ public class KeyboardLockForm : Form
         int error;
         hookAvailable = KeyboardHook.Start(out error);
         hookError = error;
+
+        // 钩子装好后再枚举设备：Raw Input 消息窗已经存在，热插拔事件不会漏掉。
+        RefreshTopology();
+        ApplyScope();
+    }
+
+    /// <summary>同步刷新键盘拓扑（枚举通常只需几毫秒；菜单打开、启动时调用）。</summary>
+    private void RefreshTopology()
+    {
+        RawDeviceManager.Refresh();
+    }
+
+    /// <summary>按当前配置模式与设备拓扑计算实际锁定范围，并发布到钩子线程。</summary>
+    private void ApplyScope()
+    {
+        LockPolicy.LockScope scope = RawDeviceManager.ResolveEffectiveScope(AppSettings.LockMode);
+
+        // Raw Input 不可用时无法区分单块键盘：分流会退化成"全部放行"，等于假锁。
+        // 此时强制全锁，宁可锁全部也能真正锁住；托盘状态会明确提示识别不可用。
+        if (!KeyboardHook.IsRawInputAvailable)
+            scope = LockPolicy.LockScope.AllKeyboards;
+
+        KeyboardHook.SetScope(scope);
+    }
+
+    /// <summary>热插拔事件在钩子线程触发：转到后台枚举，再封送回 UI 更新菜单与状态。</summary>
+    private void OnDeviceListChanged()
+    {
+        if (Interlocked.Exchange(ref deviceRefreshPending, 1) != 0)
+            return;
+
+        ThreadPool.QueueUserWorkItem(delegate(object state)
+        {
+            try
+            {
+                RawDeviceManager.Refresh();
+            }
+            finally
+            {
+                Interlocked.Exchange(ref deviceRefreshPending, 0);
+            }
+            PostToUiThread(OnTopologyChangedOnUi);
+        });
+    }
+
+    private void OnTopologyChangedOnUi()
+    {
+        ApplyScope();
+        UpdateMenus();
+        UpdatePanelState();
+        UpdateTrayText();
+        RefreshOsd();
+    }
+
+    /// <summary>惰性创建顶部胶囊（必须在 UI 线程；首次显示前不建任何窗口句柄）。</summary>
+    private void EnsureOsd()
+    {
+        if (osd != null)
+            return;
+
+        osd = new AluOsdForm();
+        osd.ToggleRequested += OnOsdToggleRequested;
+    }
+
+    private void OnOsdToggleRequested(object sender, EventArgs e)
+    {
+        ToggleLock();
+    }
+
+    /// <summary>把当前锁定态、钩子可用性与生效范围推送到顶部胶囊。</summary>
+    private void RefreshOsd()
+    {
+        if (reallyExit || IsDisposed)
+            return;
+
+        EnsureOsd();
+        osd.RefreshStatus(
+            KeyboardHook.IsLocked,
+            hookAvailable,
+            LockPolicy.ScopeLabel(KeyboardHook.CurrentScope));
     }
 
     private void OnHotkeyToggled()
@@ -284,6 +547,12 @@ public class KeyboardLockForm : Form
 
     private void ReinstallHook()
     {
+        ReinstallHook(false);
+    }
+
+    /// <param name="quiet">后台退避重试：成功/失败都不弹 OSD，避免每 10 秒打扰用户。</param>
+    private void ReinstallHook(bool quiet)
+    {
         int error;
         hookAvailable = KeyboardHook.Reinstall(out error);
         hookError = error;
@@ -291,11 +560,48 @@ public class KeyboardLockForm : Form
         // 重装失败时键盘实际已不受控，必须同步清掉锁定标志，避免标题/置顶残留及后续唤醒自动上锁。
         if (!hookAvailable)
             KeyboardHook.SetLocked(false);
+        else
+            retryCountdown = 0;
 
-        if (mnuToggle != null)
-            mnuToggle.Enabled = hookAvailable;
+        UpdateMenus();
+        UpdateTrayText();
+        UpdatePanelState();
 
-        OnLockStateChanged();
+        if (!quiet)
+            RefreshOsd();
+    }
+
+    /// <summary>每 2 秒检查钩子线程是否存活；失联时清锁并按 10 秒节奏退避重装。</summary>
+    private void OnHookWatchTick(object sender, EventArgs e)
+    {
+        if (reallyExit)
+            return;
+
+        if (!hookAvailable)
+        {
+            if (retryCountdown > 0)
+            {
+                retryCountdown--;
+                return;
+            }
+
+            retryCountdown = 5;
+            ReinstallHook(true);
+            return;
+        }
+
+        if (KeyboardHook.IsRunning)
+            return;
+
+        // 线程意外死亡但 hookId 尚未清零：立即视为钩子不可用，先清锁再重装。
+        hookAvailable = false;
+        hookError = 1460;
+        KeyboardHook.SetLocked(false);
+        retryCountdown = 0;
+        UpdateMenus();
+        UpdateTrayText();
+        UpdatePanelState();
+        ReinstallHook(true);
     }
 
     /// <summary>
@@ -395,8 +701,9 @@ public class KeyboardLockForm : Form
 
         if (mnuToggle != null)
             mnuToggle.Text = isLocked ? "解锁键盘 (Ctrl+Alt+U)" : "锁定键盘 (Ctrl+Alt+U)";
-        if (tray != null)
-            tray.Text = !hookAvailable ? "键盘锁 · 钩子不可用" : (isLocked ? "键盘锁 · 已锁定" : "键盘锁 · 未锁定");
+
+        UpdateTrayText();
+        UpdateMenus();
 
         if (IsHandleCreated)
         {
@@ -415,6 +722,8 @@ public class KeyboardLockForm : Form
     {
         if (panelView == null)
             return;
+
+        panelView.Scope = KeyboardHook.CurrentScope;
 
         if (!hookAvailable)
             panelView.State = AluPanelState.Unavailable;
@@ -456,12 +765,28 @@ public class KeyboardLockForm : Form
         }
 
         reallyExit = true;
+        if (hookWatchTimer != null)
+        {
+            hookWatchTimer.Stop();
+            hookWatchTimer.Tick -= OnHookWatchTick;
+            hookWatchTimer.Dispose();
+            hookWatchTimer = null;
+        }
+
         KeyboardHook.HotkeyToggled -= OnHotkeyToggled;
         KeyboardHook.ProbeFaulted -= OnProbeFaulted;
+        KeyboardHook.DeviceListChanged -= OnDeviceListChanged;
         // SystemEvents 是进程级静态事件：不注销会让本窗体对象一直被它引用。
         SystemEvents.SessionSwitch -= OnSessionSwitch;
         SystemEvents.PowerModeChanged -= OnPowerModeChanged;
         KeyboardHook.Stop(); // 同时会解除锁定
+
+        if (osd != null)
+        {
+            osd.ToggleRequested -= OnOsdToggleRequested;
+            osd.Shutdown();
+            osd = null;
+        }
 
         // 托盘图标与菜单不在控件树里，需要手动释放。
         if (tray != null)

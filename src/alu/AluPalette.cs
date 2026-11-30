@@ -4,30 +4,33 @@ using System.Drawing;
 namespace KeyboardLock.Alu
 {
     /// <summary>
-    /// 面板配色：沿用设计稿的 CSS 十六进制值（→ GDI+ Color）。
-    /// 集中放在一处，方便和设计稿逐项比对；不要在绘制代码里散落硬编码颜色。
+    /// 面板配色：早年 Apple Unibody 铝合金 × iOS 6 拟物玻璃的设计 Token。
+    /// 集中放在一处，方便和 UI_DESIGN_SPEC.md 逐项比对；绘制代码里不散落硬编码颜色。
     ///
     /// 所有颜色与渐变 stops 都是进程生命周期内只解析一次的静态只读值：
-    /// 绘制代码每帧直接引用，不再调用 <see cref="Html"/> / <see cref="Alpha"/>，也不再分配数组。
+    /// 绘制代码每帧直接引用，不再动态解析十六进制字符串，也不再分配数组。
     /// </summary>
     internal static class AluPalette
     {
-        // ---- 机身（铝制外壳）----
-        public static readonly Color ChassisTop = Html("#F0F3F7");
-        public static readonly Color ChassisUpper = Html("#E1E6ED");
-        public static readonly Color ChassisMid = Html("#D3D9E2");
-        public static readonly Color ChassisLower = Html("#C1C8D3");
-        public static readonly Color ChassisBottom = Html("#AEB6C3");
-        public static readonly Color ChassisBorder = Html("#68707C");
-        public static readonly Color ChassisBottomRidge = Html("#7A8390");
+        // ---- 机身（CNC 阳极氧化铝合金）----
+        public static readonly Color ChassisTop = Html("#F4F6F9");
+        public static readonly Color ChassisUpper = Html("#E6EBF1");
+        public static readonly Color ChassisMid = Html("#D7DDE6");
+        public static readonly Color ChassisLower = Html("#C6CDD8");
+        public static readonly Color ChassisBottom = Html("#B4BCC9");
+        public static readonly Color ChassisBorder = Html("#747C88");
+        public static readonly Color ChassisBottomRidge = Html("#98A1AE");
 
-        public static readonly Color ChassisEdgeShadeLeft = Alpha("#19202A", 0.10);
-        public static readonly Color ChassisEdgeShadeRight = Alpha("#19202A", 0.12);
-        public static readonly Color ChassisEdgeLight = Alpha("#FFFFFF", 0.28);
+        public static readonly Color ChassisEdgeShadeLeft = Alpha("#19202A", 0.09);
+        public static readonly Color ChassisEdgeShadeRight = Alpha("#19202A", 0.11);
+        public static readonly Color ChassisEdgeLight = Alpha("#FFFFFF", 0.26);
         public static readonly Color ChassisEdgeFade = Alpha("#FFFFFF", 0.00);
-        public static readonly Color ChassisBevelTop = Alpha("#FFFFFF", 0.98);
-        public static readonly Color ChassisBevelSide = Alpha("#FFFFFF", 0.75);
-        public static readonly Color ChassisBevelBottomLine = Alpha("#FFFFFF", 0.45);
+        public static readonly Color ChassisBevelTop = Alpha("#FFFFFF", 0.92);
+        public static readonly Color ChassisBevelSide = Alpha("#FFFFFF", 0.70);
+        public static readonly Color ChassisBevelBottomLine = Alpha("#FFFFFF", 0.42);
+
+        public static readonly Color BrushedGrainLight = Alpha("#FFFFFF", 0.045);
+        public static readonly Color BrushedGrainDark = Alpha("#1C232D", 0.032);
 
         public static readonly Color[] ChassisStops = { ChassisTop, ChassisUpper, ChassisMid, ChassisLower, ChassisBottom };
         public static readonly float[] ChassisPositions = { 0f, 0.22f, 0.52f, 0.82f, 1f };
@@ -35,16 +38,14 @@ namespace KeyboardLock.Alu
         public static readonly float[] ChassisEdgePositions = { 0f, 0.06f, 0.18f, 0.82f, 0.94f, 1f };
 
         // ---- 标题栏 ----
-        public static readonly Color TitleBarTop = Alpha("#FFFFFF", 0.72);
-        public static readonly Color TitleBarMiddle = Alpha("#DCE2EA", 0.45);
-        public static readonly Color TitleBarBottom = Alpha("#B4BCC8", 0.38);
-        public static readonly Color TitleBarBorder = Html("#828B98");
-        public static readonly Color TitleBarBevel = Alpha("#FFFFFF", 0.98);
-        public static readonly Color TitleBarUnderline = Alpha("#FFFFFF", 0.85);
+        public static readonly Color TitleBarTop = Alpha("#FFFFFF", 0.70);
+        public static readonly Color TitleBarMiddle = Alpha("#DCE2EA", 0.42);
+        public static readonly Color TitleBarBottom = Alpha("#B4BCC8", 0.34);
+        public static readonly Color TitleBarBorder = Html("#8A929E");
+        public static readonly Color TitleBarBevel = Alpha("#FFFFFF", 0.95);
+        public static readonly Color TitleBarUnderline = Alpha("#FFFFFF", 0.80);
         public static readonly Color TitleText = Html("#242A32");
-        public static readonly Color ModelTagText = Html("#545D68");
-        public static readonly Color ModelTagTextShadow = Alpha("#FFFFFF", 0.82);
-        public static readonly Color TitleTextShadow = Alpha("#FFFFFF", 0.88);
+        public static readonly Color TitleTextShadow = Alpha("#FFFFFF", 0.90);
 
         public static readonly Color[] TitleBarStops = { TitleBarTop, TitleBarMiddle, TitleBarBottom };
         public static readonly float[] TitleBarPositions = { 0f, 0.55f, 1f };
@@ -63,8 +64,8 @@ namespace KeyboardLock.Alu
         public static readonly Color WinKeyTopLight = Alpha("#FFFFFF", 0.95);
         public static readonly Color WinGlyph = Html("#343B45");
         public static readonly Color WinKeyHoverTop = Html("#FFFFFF");
-        public static readonly Color WinKeyHoverMid = Html("#EEF1F5");
-        public static readonly Color WinKeyHoverBottom = Html("#D6DCE5");
+        public static readonly Color WinKeyHoverMid = Html("#F2F5F9");
+        public static readonly Color WinKeyHoverBottom = Html("#DCE2EA");
 
         public static readonly Color CloseHoverTop = Html("#E0523B");
         public static readonly Color CloseHoverMid = Html("#C83A24");
@@ -81,24 +82,24 @@ namespace KeyboardLock.Alu
         public static readonly float[] WinKeyPositions = { 0f, 0.60f, 1f };
 
         // ---- 凹槽模块（滑块槽 + 状态窗的共同外框）----
-        public static readonly Color ModuleTop = Html("#121417");
-        public static readonly Color ModuleBottom = Html("#20242A");
+        public static readonly Color ModuleTop = Html("#1A1D22");
+        public static readonly Color ModuleBottom = Html("#282D35");
         public static readonly Color ModuleBorderTop = Html("#0B0C0E");
-        public static readonly Color ModuleBorderBottom = Alpha("#FFFFFF", 0.92);
+        public static readonly Color ModuleBorderBottom = Alpha("#FFFFFF", 0.88);
 
         public static readonly Color[] ModuleStops = { ModuleTop, ModuleBottom };
 
         // ---- 机械滑块导轨 ----
         public static readonly Color RailTop = Html("#0D0F12");
         public static readonly Color RailBottom = Html("#1A1D22");
-        public static readonly Color RailStripeLight = Alpha("#FFFFFF", 0.025);
-        public static readonly Color RailStripeDark = Alpha("#000000", 0.22);
-        public static readonly Color RailInnerShadow = Alpha("#000000", 0.95);
+        public static readonly Color RailStripeLight = Alpha("#FFFFFF", 0.016);
+        public static readonly Color RailStripeDark = Alpha("#000000", 0.075);
+        public static readonly Color RailInnerShadow = Alpha("#000000", 0.92);
         public static readonly Color RailLabel = Html("#5C6470");
 
-        public static readonly Color ThumbTop = Html("#F8FAFC");
-        public static readonly Color ThumbMid = Html("#E4E9F0");
-        public static readonly Color ThumbBottom = Html("#CBD2DC");
+        public static readonly Color ThumbTop = Html("#FCFDFE");
+        public static readonly Color ThumbMid = Html("#E8EDF3");
+        public static readonly Color ThumbBottom = Html("#CFD6E0");
         public static readonly Color ThumbBorder = Html("#0B0D10");
         public static readonly Color ThumbInset = Html("#9AA3B0");
         public static readonly Color ThumbShadow = Alpha("#000000", 0.80);
@@ -112,37 +113,33 @@ namespace KeyboardLock.Alu
         public static readonly Color[] ThumbStops = { ThumbTop, ThumbMid, ThumbBottom };
         public static readonly float[] ThumbPositions = { 0f, 0.56f, 1f };
 
-        // ---- 状态显示窗 ----
-        public static readonly Color StatusTop = Html("#121519");
-        public static readonly Color StatusBottom = Html("#1B2026");
+        // ---- 状态显示窗（黑曜石玻璃）----
+        public static readonly Color StatusTop = Html("#101419");
+        public static readonly Color StatusBottom = Html("#181E26");
         public static readonly Color StatusBorder = Html("#090A0C");
-        public static readonly Color StatusText = Html("#F3F4F6");
-        public static readonly Color StatusEnUnlocked = Html("#6EE7B7");
-        public static readonly Color StatusEnLocked = Html("#FCA5A5");
-        public static readonly Color StatusEnUnavailable = Html("#FCD34D");
+        public static readonly Color StatusText = Html("#F4F7FA");
+        public static readonly Color StatusSubUnlocked = Html("#86EFAC");
+        public static readonly Color StatusSubLocked = Html("#FCA5A5");
+        public static readonly Color StatusSubWarn = Html("#FCD34D");
 
         public static readonly Color[] StatusStops = { StatusTop, StatusBottom };
-        // 玻璃面板上的一道斜向反光：上半亮、下半暗，中间 0.5% 处硬切。
-        public static readonly Color[] StatusGlassStops =
-        {
-            Alpha("#FFFFFF", 0.11), Alpha("#FFFFFF", 0.02), Alpha("#000000", 0.22), Alpha("#000000", 0.42)
-        };
-        public static readonly float[] StatusGlassPositions = { 0f, 0.42f, 0.425f, 1f };
+        public static readonly Color StatusGlassSpecular = Alpha("#FFFFFF", 0.10);
+        public static readonly Color StatusGlassSpecularEnd = Alpha("#FFFFFF", 0.00);
 
         // ---- LED ----
-        public static readonly Color LedBezelTop = Html("#7B8492");
-        public static readonly Color LedBezelBottom = Html("#1F2328");
-        public static readonly Color LedBezelHighlight = Alpha("#FFFFFF", 0.22);
-        public static readonly Color LedBezelInnerShadow = Alpha("#000000", 0.92);
-        public static readonly Color LedLensGreenCore = Html("#A7F3D0");
+        public static readonly Color LedBezelTop = Html("#9BA4B2");
+        public static readonly Color LedBezelBottom = Html("#2C323B");
+        public static readonly Color LedBezelHighlight = Alpha("#FFFFFF", 0.30);
+        public static readonly Color LedBezelInnerShadow = Alpha("#000000", 0.90);
+        public static readonly Color LedLensGreenCore = Html("#D1FAE5");
         public static readonly Color LedLensGreenMid = Html("#10B981");
-        public static readonly Color LedLensGreenEdge = Html("#022C22");
-        public static readonly Color LedLensRedCore = Html("#FECACA");
+        public static readonly Color LedLensGreenEdge = Html("#064E3B");
+        public static readonly Color LedLensRedCore = Html("#FEE2E2");
         public static readonly Color LedLensRedMid = Html("#EF4444");
-        public static readonly Color LedLensRedEdge = Html("#450A0A");
-        public static readonly Color LedLensAmberCore = Html("#FDE68A");
+        public static readonly Color LedLensRedEdge = Html("#7F1D1D");
+        public static readonly Color LedLensAmberCore = Html("#FEF3C7");
         public static readonly Color LedLensAmberMid = Html("#F59E0B");
-        public static readonly Color LedLensAmberEdge = Html("#451A03");
+        public static readonly Color LedLensAmberEdge = Html("#78350F");
         public static readonly Color LedHighlight = Alpha("#FFFFFF", 0.92);
 
         public static readonly Color[] LedBezelStops = { LedBezelTop, LedBezelBottom };
@@ -157,24 +154,25 @@ namespace KeyboardLock.Alu
         public static readonly Color MainSlotBorderTop = Html("#525965");
         public static readonly Color MainSlotBorderBottom = Alpha("#FFFFFF", 0.92);
 
-        public static readonly Color MainKeyTop = Html("#FBFCFE");
-        public static readonly Color MainKeyMid = Html("#EBEFF5");
-        public static readonly Color MainKeyBottom = Html("#D8DFE8");
+        public static readonly Color MainKeyTop = Html("#FDFEFF");
+        public static readonly Color MainKeyMid = Html("#EEF2F7");
+        public static readonly Color MainKeyBottom = Html("#DAE1EB");
         public static readonly Color MainKeyBorder = Html("#454C56");
         public static readonly Color MainKeyInset = Html("#B0B9C6");
         public static readonly Color MainKeyTopLight = Alpha("#FFFFFF", 0.95);
         public static readonly Color MainKeyText = Html("#262C34");
-        public static readonly Color MainKeyTextShadow = Alpha("#FFFFFF", 0.90);
+        public static readonly Color MainKeyTextShadow = Alpha("#FFFFFF", 0.92);
         public static readonly Color MainKeyDisabledText = Html("#7A828D");
+        public static readonly Color MainKeyHoverTint = Alpha("#FFFFFF", 0.30);
 
-        public static readonly Color MainKeyLockedTop = Html("#E0523B");
-        public static readonly Color MainKeyLockedMid = Html("#C83A24");
-        public static readonly Color MainKeyLockedBottom = Html("#AB2A16");
+        public static readonly Color MainKeyLockedTop = Html("#E6533C");
+        public static readonly Color MainKeyLockedMid = Html("#CD3922");
+        public static readonly Color MainKeyLockedBottom = Html("#A82612");
         public static readonly Color MainKeyLockedBorder = Html("#3D0F07");
         public static readonly Color MainKeyLockedInset = Html("#7A190A");
-        public static readonly Color MainKeyLockedGlow = Alpha("#FFB9A5", 0.50);
-        public static readonly Color MainKeyLockedTopLight = Alpha("#FFDCDA", 0.70);
-        public static readonly Color MainKeyLockedTextShadow = Alpha("#5A0F05", 0.80);
+        public static readonly Color MainKeyLockedGlow = Alpha("#FFE0DA", 0.65);
+        public static readonly Color MainKeyLockedTopLight = Alpha("#FFE0DA", 0.65);
+        public static readonly Color MainKeyLockedTextShadow = Alpha("#5A0F05", 0.82);
 
         public static readonly Color[] MainSlotStops = { MainSlotTop, MainSlotBottom };
         public static readonly Color[] MainKeyStops = { MainKeyTop, MainKeyMid, MainKeyBottom };
@@ -183,21 +181,21 @@ namespace KeyboardLock.Alu
         public static readonly float[] MainKeyLockedPositions = { 0f, 0.58f, 1f };
 
         // ---- 页脚键帽 ----
-        public static readonly Color KeyWellFill = Html("#788290");
+        public static readonly Color KeyWellFill = Html("#6D7785");
         public static readonly Color KeyWellBorderTop = Html("#555D69");
         public static readonly Color KeyWellBorderBottom = Alpha("#FFFFFF", 0.90);
         public static readonly Color KeyWellInnerShadow = Alpha("#000000", 0.48);
-        public static readonly Color KeycapTop = Html("#F8FAFC");
-        public static readonly Color KeycapMid = Html("#D5DCE6");
-        public static readonly Color KeycapBottom = Html("#B4BECC");
+        public static readonly Color KeycapTop = Html("#F9FAFC");
+        public static readonly Color KeycapMid = Html("#E1E7EF");
+        public static readonly Color KeycapBottom = Html("#C6CFDC");
         public static readonly Color KeycapBorder = Html("#48505C");
         public static readonly Color KeycapShadow = Alpha("#000000", 0.30);
         public static readonly Color KeycapTopLight = Alpha("#FFFFFF", 0.95);
         public static readonly Color KeycapFaceTop = Html("#E1E7EF");
-        public static readonly Color KeycapFaceBottom = Html("#F8FAFC");
+        public static readonly Color KeycapFaceBottom = Html("#F9FAFC");
         public static readonly Color KeycapFaceShadow = Alpha("#0F172A", 0.14);
         public static readonly Color KeycapFaceEdge = Alpha("#FFFFFF", 0.95);
-        public static readonly Color KeycapText = Html("#262C34");
+        public static readonly Color KeycapText = Html("#2B323C");
         public static readonly Color KeycapTextShadow = Alpha("#FFFFFF", 0.95);
         public static readonly Color PlusSign = Html("#4F5864");
         public static readonly Color PlusSignShadow = Alpha("#FFFFFF", 0.88);
@@ -208,6 +206,42 @@ namespace KeyboardLock.Alu
         public static readonly float[] KeycapPositions = { 0f, 0.70f, 1f };
         public static readonly Color[] KeycapFaceStops = { KeycapFaceTop, KeycapFaceBottom };
 
+        // ---- 顶部悬浮胶囊 OSD ----
+        public static readonly Color OsdShellTop = Alpha("#F6F8FB", 0.94);
+        public static readonly Color OsdShellBottom = Alpha("#DCE2EB", 0.92);
+        public static readonly Color OsdShellEdge = Alpha("#5C6470", 0.55);
+        public static readonly Color OsdInnerEdge = Alpha("#FFFFFF", 0.85);
+        public static readonly Color OsdText = Html("#242A32");
+        public static readonly Color OsdSubText = Html("#5A6370");
+        public static readonly Color OsdTagFill = Alpha("#000000", 0.07);
+        public static readonly Color OsdDivider = Alpha("#0F172A", 0.12);
+
+        public static readonly Color OsdButtonTop = Html("#FDFEFF");
+        public static readonly Color OsdButtonMid = Html("#EEF2F7");
+        public static readonly Color OsdButtonBottom = Html("#DDE3EB");
+        public static readonly Color OsdButtonHoverTop = Html("#FFFFFF");
+        public static readonly Color OsdButtonHoverMid = Html("#F5F8FC");
+        public static readonly Color OsdButtonHoverBottom = Html("#E6EBF2");
+        public static readonly Color OsdButtonBorder = Html("#7A8390");
+        public static readonly Color OsdButtonText = Html("#2B323C");
+        public static readonly Color OsdUnlockText = Html("#B3261E");
+
+        public static readonly Color OsdMiniTop = Alpha("#2E343C", 0.92);
+        public static readonly Color OsdMiniBottom = Alpha("#1B2027", 0.94);
+        public static readonly Color OsdMiniEdge = Alpha("#FFFFFF", 0.16);
+        public static readonly Color OsdMiniText = Html("#F3F5F8");
+        public static readonly Color OsdMiniSub = Html("#A9B1BD");
+        public static readonly Color OsdMiniButtonHover = Alpha("#FFFFFF", 0.16);
+        public static readonly Color OsdMiniButtonPressed = Alpha("#FFFFFF", 0.24);
+        public static readonly Color OsdTagLocked = Html("#9F2D20");
+        public static readonly Color OsdTagUnlocked = Html("#287A55");
+        public static readonly Color OsdTagWarn = Html("#8A5A00");
+
+        public static readonly Color[] OsdShellStops = { OsdShellTop, OsdShellBottom };
+        public static readonly Color[] OsdButtonStops = { OsdButtonTop, OsdButtonMid, OsdButtonBottom };
+        public static readonly Color[] OsdButtonHoverStops = { OsdButtonHoverTop, OsdButtonHoverMid, OsdButtonHoverBottom };
+        public static readonly Color[] OsdMiniStops = { OsdMiniTop, OsdMiniBottom };
+
         // ---- 通用 ----
         public static readonly Color ShadowStrong = Alpha("#000000", 0.88);
         public static readonly Color ShadowMedium = Alpha("#000000", 0.52);
@@ -216,6 +250,9 @@ namespace KeyboardLock.Alu
 
         /// <summary>两段渐变最常用的位置表：首尾。</summary>
         public static readonly float[] TwoStopPositions = { 0f, 1f };
+
+        /// <summary>三段渐变（金属键帽）的常用位置表。</summary>
+        public static readonly float[] ThreeStopPositions = { 0f, 0.55f, 1f };
 
         /// <summary>CSS 十六进制色（含 #）→ Color。</summary>
         public static Color Html(string hex)

@@ -1,12 +1,18 @@
 using System;
 using System.Drawing;
 using System.Drawing.Drawing2D;
+using System.Drawing.Imaging;
+using System.Runtime.InteropServices;
 
 namespace KeyboardLock.Alu
 {
     /// <summary>
     /// 绘制底座：圆角路径、多段渐变、径向高光、内斜面、外投影、机械条纹。
-    /// 所有绘制模块共用这一套图元，保证整个面板的质感一致。
+    ///
+    /// 所有圆角部件一律沿 GraphicsPath 抗锯齿填充/描边，**绝不使用 g.SetClip(GraphicsPath)**：
+    /// GDI+ 的区域裁剪在光栅化阶段量化为 1-bit 硬掩码，会在四角留下肉眼可见的方角毛边。
+    /// 需要"只在顶部/底部一段"的高光与内阴影时，改用 <see cref="TopArcPath"/> /
+    /// <see cref="BottomArcPath"/> 生成沿圆角轮廓的矢量弧段，再以亚像素笔描边。
     /// </summary>
     internal static class AluSurface
     {
@@ -32,6 +38,75 @@ namespace KeyboardLock.Alu
             return path;
         }
 
+        /// <summary>只有上沿圆角、下方直边的路径（标题栏底板）。</summary>
+        public static GraphicsPath TopRoundedPath(RectangleF r, float radius)
+        {
+            GraphicsPath path = new GraphicsPath();
+            if (r.Width <= 0f || r.Height <= 0f)
+                return path;
+
+            float d = radius * 2f;
+            if (d <= 0f || d > Math.Min(r.Width, r.Height))
+            {
+                path.AddRectangle(r);
+                return path;
+            }
+
+            path.AddArc(r.X, r.Y, d, d, 180f, 90f);
+            path.AddArc(r.Right - d, r.Y, d, d, 270f, 90f);
+            path.AddLine(r.Right, r.Bottom, r.X, r.Bottom);
+            path.CloseFigure();
+            return path;
+        }
+
+        /// <summary>圆角矩形上沿（左弧 → 顶边 → 右弧）。inset 为向内收缩量。</summary>
+        public static GraphicsPath TopArcPath(RectangleF r, float radius, float inset)
+        {
+            RectangleF inner = RectangleF.Inflate(r, -inset, -inset);
+            float arcRadius = radius - inset;
+            if (arcRadius < 0.5f)
+                arcRadius = 0.5f;
+
+            GraphicsPath path = new GraphicsPath();
+            if (inner.Width <= 1f || inner.Height <= 1f)
+                return path;
+
+            float d = arcRadius * 2f;
+            if (d > inner.Width)
+                d = inner.Width;
+            if (d > inner.Height)
+                d = inner.Height;
+
+            path.AddArc(inner.X, inner.Y, d, d, 180f, 90f);
+            path.AddLine(inner.X + d / 2f, inner.Y, inner.Right - d / 2f, inner.Y);
+            path.AddArc(inner.Right - d, inner.Y, d, d, 270f, 90f);
+            return path;
+        }
+
+        /// <summary>圆角矩形下沿（右弧 → 底边 → 左弧）。</summary>
+        public static GraphicsPath BottomArcPath(RectangleF r, float radius, float inset)
+        {
+            RectangleF inner = RectangleF.Inflate(r, -inset, -inset);
+            float arcRadius = radius - inset;
+            if (arcRadius < 0.5f)
+                arcRadius = 0.5f;
+
+            GraphicsPath path = new GraphicsPath();
+            if (inner.Width <= 1f || inner.Height <= 1f)
+                return path;
+
+            float d = arcRadius * 2f;
+            if (d > inner.Width)
+                d = inner.Width;
+            if (d > inner.Height)
+                d = inner.Height;
+
+            path.AddArc(inner.Right - d, inner.Bottom - d, d, d, 0f, 90f);
+            path.AddLine(inner.Right - d / 2f, inner.Bottom, inner.X + d / 2f, inner.Bottom);
+            path.AddArc(inner.X, inner.Bottom - d, d, d, 90f, 90f);
+            return path;
+        }
+
         public static void FillRounded(Graphics g, RectangleF r, float radius, Brush brush)
         {
             using (GraphicsPath path = RoundedPath(r, radius))
@@ -44,7 +119,7 @@ namespace KeyboardLock.Alu
                 g.DrawPath(pen, path);
         }
 
-        /// <summary>把后续绘制限制在圆角区域内（与现有裁剪区求交，绝不冲掉局部重绘的 clip），返回用于还原的 GraphicsState。</summary>
+        /// <summary>把后续绘制限制在圆角区域内；仅用于非临界装饰，圆角部件本身禁止使用。</summary>
         public static GraphicsState ClipRounded(Graphics g, RectangleF r, float radius)
         {
             GraphicsState state = g.Save();
@@ -93,6 +168,47 @@ namespace KeyboardLock.Alu
                 brush.InterpolationColors = blend;
             }
             return brush;
+        }
+
+        /// <summary>圆角区域内的竖直渐变填充（直接沿圆角路径抗锯齿填充，无直角外溢）。</summary>
+        public static void FillRoundedVerticalGradient(Graphics g, RectangleF r, float radius, Color[] stops, float[] positions)
+        {
+            if (r.Width <= 0f || r.Height <= 0f || stops.Length == 0)
+                return;
+
+            if (stops.Length == 1)
+            {
+                using (SolidBrush b = new SolidBrush(stops[0]))
+                    FillRounded(g, r, radius, b);
+                return;
+            }
+
+            using (LinearGradientBrush brush = CreateGradientBrush(r, stops, positions, LinearGradientMode.Vertical))
+                FillRounded(g, r, radius, brush);
+        }
+
+        /// <summary>圆角区域内的斜向渐变（玻璃镀膜反光）：角度用度数，0=水平向右，90=竖直向下。</summary>
+        public static void FillRoundedAngleGradient(Graphics g, RectangleF r, float radius,
+            Color from, Color to, float angleDegrees)
+        {
+            if (r.Width <= 0f || r.Height <= 0f)
+                return;
+
+            using (LinearGradientBrush brush = new LinearGradientBrush(r, from, to, angleDegrees))
+                FillRounded(g, r, radius, brush);
+        }
+
+        /// <summary>把一张与 rect 等大的离屏图层沿圆角路径贴入（TextureBrush 走亚像素光栅化，圆角丝滑）。</summary>
+        public static void FillRoundedWithLayer(Graphics g, RectangleF r, float radius, Bitmap layer)
+        {
+            if (layer == null || r.Width <= 0f || r.Height <= 0f)
+                return;
+
+            using (TextureBrush brush = new TextureBrush(layer, WrapMode.Clamp))
+            {
+                brush.TranslateTransform(r.Left, r.Top);
+                FillRounded(g, r, radius, brush);
+            }
         }
 
         /// <summary>
@@ -191,41 +307,39 @@ namespace KeyboardLock.Alu
             }
         }
 
-        /// <summary>内斜面：顶部一条高光线（沿圆角轮廓，只保留顶部一段）。</summary>
+        /// <summary>内斜面：沿圆角上沿的 1px 受光高光（矢量弧段，无方角）。</summary>
         public static void DrawInnerTopLight(Graphics g, RectangleF r, float radius, Color color, float thickness)
         {
             if (thickness <= 0f)
                 return;
 
-            GraphicsState state = g.Save();
-            using (GraphicsPath path = RoundedPath(r, radius))
+            using (Pen pen = new Pen(color, Math.Max(1f, thickness)))
+            using (GraphicsPath path = TopArcPath(r, radius, Math.Max(0.5f, thickness * 0.5f)))
             {
-                g.SetClip(path, CombineMode.Intersect);
-                g.SetClip(new RectangleF(r.X, r.Y, r.Width, thickness), CombineMode.Intersect);
-                using (Pen pen = new Pen(color, thickness))
-                    g.DrawPath(pen, path);
+                pen.StartCap = LineCap.Round;
+                pen.EndCap = LineCap.Round;
+                pen.LineJoin = LineJoin.Round;
+                g.DrawPath(pen, path);
             }
-            g.Restore(state);
         }
 
-        /// <summary>内斜面：底部一条压边线（沿圆角轮廓，只保留底部一段）。</summary>
+        /// <summary>内斜面：沿圆角下沿的压边线。</summary>
         public static void DrawInnerBottomEdge(Graphics g, RectangleF r, float radius, Color color, float thickness)
         {
             if (thickness <= 0f)
                 return;
 
-            GraphicsState state = g.Save();
-            using (GraphicsPath path = RoundedPath(r, radius))
+            using (Pen pen = new Pen(color, Math.Max(1f, thickness)))
+            using (GraphicsPath path = BottomArcPath(r, radius, Math.Max(0.5f, thickness * 0.5f)))
             {
-                g.SetClip(path, CombineMode.Intersect);
-                g.SetClip(new RectangleF(r.X, r.Bottom - thickness, r.Width, thickness), CombineMode.Intersect);
-                using (Pen pen = new Pen(color, thickness))
-                    g.DrawPath(pen, path);
+                pen.StartCap = LineCap.Round;
+                pen.EndCap = LineCap.Round;
+                pen.LineJoin = LineJoin.Round;
+                g.DrawPath(pen, path);
             }
-            g.Restore(state);
         }
 
-        /// <summary>柔和投影：向下偏移的模糊暗影（用逐层收缩的圆角叠加近似）。</summary>
+        /// <summary>柔和投影：向下偏移的模糊暗影（逐层扩张的圆角叠加，圆角本身抗锯齿）。</summary>
         public static void DrawDropShadow(Graphics g, RectangleF r, float radius, Color color, float offsetY, float spread)
         {
             const int Layers = 5;
@@ -245,76 +359,77 @@ namespace KeyboardLock.Alu
             }
         }
 
-        /// <summary>圆角矩形顶部的水平压边（自动跟随圆角裁剪，不会溢出角外）。</summary>
+        /// <summary>圆角矩形顶部的受光带（沿轮廓的矢量弧段）。</summary>
         public static void DrawTopBand(Graphics g, RectangleF r, float radius, Color color, float thickness, float inset)
         {
             if (thickness <= 0f)
                 return;
 
-            GraphicsState state = g.Save();
-            using (GraphicsPath path = RoundedPath(r, radius))
+            using (Pen pen = new Pen(color, Math.Max(1f, thickness)))
+            using (GraphicsPath path = TopArcPath(r, radius, inset + thickness * 0.5f))
             {
-                g.SetClip(path, CombineMode.Intersect);
-                using (SolidBrush brush = new SolidBrush(color))
-                    g.FillRectangle(brush, r.X + inset, r.Y, r.Width - inset * 2f, thickness);
+                pen.StartCap = LineCap.Round;
+                pen.EndCap = LineCap.Round;
+                pen.LineJoin = LineJoin.Round;
+                g.DrawPath(pen, path);
             }
-            g.Restore(state);
         }
 
-        /// <summary>圆角矩形底部的水平压边（自动跟随圆角裁剪）。</summary>
+        /// <summary>圆角矩形底部的压边（沿轮廓的矢量弧段）。</summary>
         public static void DrawBottomBand(Graphics g, RectangleF r, float radius, Color color, float thickness, float inset)
         {
             if (thickness <= 0f)
                 return;
 
-            GraphicsState state = g.Save();
-            using (GraphicsPath path = RoundedPath(r, radius))
+            using (Pen pen = new Pen(color, Math.Max(1f, thickness)))
+            using (GraphicsPath path = BottomArcPath(r, radius, inset + thickness * 0.5f))
             {
-                g.SetClip(path, CombineMode.Intersect);
-                using (SolidBrush brush = new SolidBrush(color))
-                    g.FillRectangle(brush, r.X + inset, r.Bottom - thickness, r.Width - inset * 2f, thickness);
+                pen.StartCap = LineCap.Round;
+                pen.EndCap = LineCap.Round;
+                pen.LineJoin = LineJoin.Round;
+                g.DrawPath(pen, path);
             }
-            g.Restore(state);
         }
 
-        /// <summary>内阴影：顶部往下的一段渐隐暗影（CSS inset 0 Npx Mpx rgba(0,0,0,a)）。</summary>
+        /// <summary>
+        /// 内阴影：沿圆角上沿向内叠加多条逐渐变淡的弧线，近似 CSS inset 0 Npx Mpx。
+        /// 不用裁剪，因此四角完全平滑。
+        /// </summary>
         public static void DrawInnerShadowTop(Graphics g, RectangleF r, float radius, Color color, float depth)
         {
-            if (depth <= 0f)
+            if (depth <= 0f || color.A == 0)
                 return;
 
-            GraphicsState state = ClipRounded(g, r, radius);
-            RectangleF band = new RectangleF(r.X, r.Y, r.Width, depth);
-            using (LinearGradientBrush brush = new LinearGradientBrush(
-                band, color, Color.FromArgb(0, color.R, color.G, color.B), LinearGradientMode.Vertical))
-                g.FillRectangle(brush, band);
-            g.Restore(state);
-        }
-
-        /// <summary>圆角区域内的竖直渐变填充（直接沿圆角路径抗锯齿填充，无直角外溢）。</summary>
-        public static void FillRoundedVerticalGradient(Graphics g, RectangleF r, float radius, Color[] stops, float[] positions)
-        {
-            if (r.Width <= 0f || r.Height <= 0f || stops.Length == 0)
-                return;
-
-            if (stops.Length == 1)
+            const int Layers = 7;
+            using (Pen pen = new Pen(Color.Black))
             {
-                using (SolidBrush b = new SolidBrush(stops[0]))
-                    FillRounded(g, r, radius, b);
-                return;
-            }
+                pen.StartCap = LineCap.Round;
+                pen.EndCap = LineCap.Round;
+                pen.LineJoin = LineJoin.Round;
 
-            using (LinearGradientBrush brush = CreateGradientBrush(r, stops, positions, LinearGradientMode.Vertical))
-                FillRounded(g, r, radius, brush);
+                for (int i = 0; i < Layers; i++)
+                {
+                    float t = (float)i / (Layers - 1);
+                    float inset = depth * (i + 0.5f) / Layers;
+                    float alpha = color.A * (1f - t) * (1f - t) * 0.55f;
+                    if (alpha < 1f)
+                        continue;
+
+                    pen.Color = Color.FromArgb((int)Math.Round(alpha), color.R, color.G, color.B);
+                    pen.Width = Math.Max(1f, depth / Layers * 1.6f);
+
+                    using (GraphicsPath path = TopArcPath(r, radius, inset))
+                        g.DrawPath(pen, path);
+                }
+            }
         }
 
-        /// <summary>竖直机械条纹（导轨拉丝）。</summary>
+        /// <summary>竖直机械条纹（导轨拉丝）。调用方应把 x 范围收在圆角直边内，避免角落外溢。</summary>
         public static void FillVerticalStripes(Graphics g, RectangleF r, Color light, Color dark, float period, float duty)
         {
             if (r.Width <= 0f || r.Height <= 0f || period <= 0f)
                 return;
 
-            // 两把画刷贯穿整个循环；此前每条纹都新建两把，一帧下来近百个 GDI 对象。
             using (SolidBrush lightBrush = new SolidBrush(light))
             using (SolidBrush darkBrush = new SolidBrush(dark))
             {
@@ -324,6 +439,88 @@ namespace KeyboardLock.Alu
                     g.FillRectangle(darkBrush, x + duty, r.Top, period - duty, r.Height);
                 }
             }
+        }
+
+        /// <summary>线性混合两种颜色（t=0 返回 a，t=1 返回 b）。</summary>
+        public static Color Blend(Color a, Color b, float t)
+        {
+            if (t <= 0f)
+                return a;
+            if (t >= 1f)
+                return b;
+
+            int alpha = (int)Math.Round(a.A + (b.A - a.A) * t);
+            int red = (int)Math.Round(a.R + (b.R - a.R) * t);
+            int green = (int)Math.Round(a.G + (b.G - a.G) * t);
+            int blue = (int)Math.Round(a.B + (b.B - a.B) * t);
+            return Color.FromArgb(alpha, red, green, blue);
+        }
+
+        /// <summary>
+        /// 生成程序化 CNC 水平拉丝纹图层（白色/暗色极低 Alpha 的横向扫描线）。
+        /// 只在静态缓存重建时调用一次；固定种子 LCG 保证每次 DPI 重建纹理一致，不抖动。
+        /// </summary>
+        public static Bitmap CreateBrushedGrain(int width, int height, Color light, Color dark, int seed)
+        {
+            if (width <= 0 || height <= 0)
+                return null;
+
+            Bitmap bitmap = new Bitmap(width, height, PixelFormat.Format32bppPArgb);
+            BitmapData data = bitmap.LockBits(new Rectangle(0, 0, width, height),
+                ImageLockMode.WriteOnly, PixelFormat.Format32bppPArgb);
+            try
+            {
+                int stride = data.Stride;
+                byte[] buffer = new byte[stride * height];
+                uint state = unchecked((uint)seed);
+
+                int lightAlpha = light.A;
+                int darkAlpha = dark.A;
+
+                for (int y = 0; y < height; y++)
+                {
+                    // 每条扫描线一个亮度偏移：-3..+3 对应约 2~3% 亮度波动。
+                    state = unchecked(state * 1664525u + 1013904223u);
+                    int delta = (int)((state >> 16) % 7u) - 3;
+                    int offset = y * stride;
+
+                    for (int x = 0; x < width; x++)
+                    {
+                        state = unchecked(state * 1664525u + 1013904223u);
+                        int jitter = (int)((state >> 20) % 3u) - 1;
+                        int value = delta + jitter;
+
+                        int alpha;
+                        int colorValue;
+                        if (value >= 0)
+                        {
+                            alpha = Math.Min(lightAlpha, value * lightAlpha / 3);
+                            colorValue = 255;
+                        }
+                        else
+                        {
+                            alpha = Math.Min(darkAlpha, -value * darkAlpha / 3);
+                            colorValue = 0;
+                        }
+
+                        int index = offset + x * 4;
+                        // Format32bppPArgb：预乘后 B/G/R 与 Alpha 相同（白或黑）。
+                        byte premultiplied = colorValue == 0 ? (byte)0 : (byte)alpha;
+                        buffer[index] = premultiplied;
+                        buffer[index + 1] = premultiplied;
+                        buffer[index + 2] = premultiplied;
+                        buffer[index + 3] = (byte)alpha;
+                    }
+                }
+
+                Marshal.Copy(buffer, 0, data.Scan0, buffer.Length);
+            }
+            finally
+            {
+                bitmap.UnlockBits(data);
+            }
+
+            return bitmap;
         }
     }
 }

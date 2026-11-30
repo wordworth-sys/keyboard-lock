@@ -31,23 +31,34 @@
 
 | 阶段 | 状态 | 核心交付物 | 实测通过情况（编译 / 测试 / 审查） | Git Commit |
 | :--- | :--- | :--- | :--- | :--- |
-| **Phase 0** | `[ ] 待开始` | 插件与 Skill 安装确认 | — | — |
+| **Phase 0** | `[x] 完成` | 插件与 Skill 安装确认 | 环境与门禁已登记；`magpie-vision` 读图可用 | `ddcc649` |
 | **Config** | `[x] 完成` | `src\AppSettings.cs` + `src\LockPolicy.cs` + `tests\AppSettingsTests.cs` | 12/12 测试通过；便携优先/原子写入/损坏回退全部实测；两套构建 0 警告 | `6752793` |
-| **Sprint 1** | `[x] 完成` | `VK_F24` 自检 + 可配置盲打口令解锁 | KeyFilter 40/40（24 基线 + 16 新增）、ProbeWatchdog 10/10（含 x64 INPUT=40 布局）；两套构建 0 警告；端到端 SendInput 心跳留待 Sprint 6 集成压测复核 | `待记录` |
-| **Sprint 2** | `[ ] 待开始` | `RawDeviceManager.cs` + `WM_INPUT` 混合分流 + 4 种模式 | — | — |
-| **Sprint 3** | `[ ] 待开始` | `AluOsdForm.cs` + `AluOsdPainter.cs`（自动收起 / 常驻双模式） | — | — |
-| **Sprint 4** | `[ ] 待开始` | 早年苹果拟物 CNC 铝合金 UI 重构 + 视觉多轮精修 | — | — |
-| **Sprint 5** | `[ ] 待开始` | `AluAnimator.cs` 120fps 引擎 + 静态缓存 + 托盘低内存审计 | — | — |
+| **Sprint 1** | `[x] 完成（含红队返工）` | `VK_F24` 自检 + 可配置盲打口令解锁 | 红队 P0「线程计时器 ID 用错导致心跳从不运行」已修复；ProbeWatchdog 11/11；真实钩子集成测试 4 项通过（Start→注入 F24→钩子回执→Reinstall→Stop） | `待记录` |
+| **Sprint 2** | `[x] 完成` | `RawDeviceManager.cs` + `WM_INPUT` 混合分流 + 4 种模式 | RawDevice 23/23、KeyFilter 50/50（含双设备同键独立配对、跨设备修饰键、热键、在途切换）；真机枚举 `内置 1（ACPI\HPQ8002）· 外接 1（BLE）→ Auto 仅锁内置` | `待记录` |
+| **Sprint 3** | `[x] 完成` | `AluOsdForm.cs` + `AluOsdPainter.cs`（自动收起 / 常驻双模式） | 分层窗口逐像素 Alpha、`MA_NOACTIVATE`、顶部热区唤出、2.4s 呼吸 LED；OSD 测试 O1–O3 与 100%/150% 导出通过；3 轮看图修复标签挤压/灯座发黑 | `待记录` |
+| **Sprint 4** | `[x] 完成` | 早年苹果拟物 CNC 铝合金 UI 重构 + 视觉多轮精修 | 渲染测试 12/12；`--export-png` 导出 19 张全状态图；4 轮看图修复 CJK 度量、LED 灯座、键帽贴纸感、滑块投影与 LOCK 组居中 | `待记录` |
+| **Sprint 5** | `[~] 进行中` | `AluAnimator.cs` 120fps 引擎 + 静态缓存 + 托盘低内存审计 | — | — |
 | **Sprint 6** | `[ ] 待开始` | 暴力混沌测试 + 7 天等效压测（2 轮全绿）+ `v3.0.0` 收口 | — | — |
+
+---
+
+## 红队审查与返工记录（Sprint 1/2）
+- **P0（已修）**：`SetTimer(hWnd=NULL, nIDEvent=1/2)` 传入不存在的固定 ID 会被系统忽略并另生成 ID，`WM_TIMER.wParam` 永远不等于 1/2——心跳探针与 300ms 回执检查实际从未运行，且每次发送都会泄漏一个计时器。改为 `nIDEvent=0` 保存系统返回 ID、按 ID 分发与销毁；新增真实钩子集成测试，注入 F24 后确认回执计数递增。
+- **P1（已修）**：`SendInput` 受 UIPI 拦截返回 0 时不再计为在途探针，避免提权窗口前台时周期性误自愈。
+- **P1（已修）**：钩子回调 `Toggle → RequestProbe` 不再获取 `startStopLock`，消除「UI 持锁 Join ↔ 钩子线程等锁」的死锁窗口；`Reinstall/Stop` 增加钩子线程自 Join 防护。
+- **P1（已修）**：探针失联/线程死亡后由主窗体 2s 看护定时器按 10s 退避重装，不再一次失败即永久放弃。
+- **P1（已修）**：`KeyFilter` 增加 4 条设备通道，两块键盘同按同一键时 `held/passed/swallowed` 独立配对；锁定状态切换立即作废旧口令前缀；`Swallow` 不再清除已放行记录的 `passed`，修复 UAC 丢 KEYUP 后的逻辑卡键。
+- **P2（已修）**：回执计时器提前触发时补装短计时器；`HookCallback` 全路径 try/catch；`SetTimer/KillTimer` 改为 `UINT_PTR` 兼容的 `IntPtr`；`AppSettings` 改为 `Flush(true)` + `MoveFileEx(WRITE_THROUGH)`。
+- **未处理（有意）**：口令仍按设计稿的 `A-Z → VK 0x41..0x5A` 映射（非键盘布局字符映射）；探针魔数按规格固定，不带序号。两者均受 `MASTER_PROMPT` 明确约束。
 
 ---
 
 ## Sprint 4 视觉自审迭代记录（至少 2~3 轮）
 | 轮次 | 审查重点（对照 `UI_DESIGN_SPEC.md` 12 项清单） | 发现的缺陷 | 修复结果 |
 | :--- | :--- | :--- | :--- |
-| Round 1 | — | — | — |
-| Round 2 | — | — | — |
-| Round 3 | — | — | — |
+| Round 1 | 全状态 100%/150% 与 OSD 浅/深底导出，对照 12 项清单逐项看 | OSD 标签 CJK 文字被挤压；LED 灯座发黑成团；键帽顶面像贴纸；滑块投影过重；拉丝纹不可见 | `AluText` 改整串 GenericDefault 度量；光晕改在灯座下再被灯座覆盖；键帽改微凹暗带；投影减淡；拉丝 Alpha 提高 |
+| Round 2 | 重点复查 OSD 标签、灯座、键帽字距、导轨条纹 | 标签内边距仍紧；Ctrl/Alt 等宽字距过散；导轨竖纹像塑料肋条；LED 外发光偏弱 | 标签加宽并左对齐；键帽字体改 Segoe UI；条纹降低对比；外发光 spread 1.5 |
+| Round 3 | 150% 全状态与 OSD 迷你态放大 4x | 滑块 LOCK 与三条防滑槽分居两端、中间过空 | 将 LOCK + 三条刻槽作为整体在滑块内居中；复测 12/12 通过 |
 
 ---
 

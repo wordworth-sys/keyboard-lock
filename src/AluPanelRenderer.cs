@@ -7,33 +7,47 @@ namespace KeyboardLock.Alu
     /// <summary>
     /// 铝合金面板渲染器：把「机身 + 标题栏 + 凹槽模块 + 主键 + 页脚」组装成一幅画面。
     ///
-    /// 分层原则：
-    ///   · 本类只负责状态、命中测试与绘制编排；
-    ///   · 每个视觉区块由 src/alu/ 下的独立 Painter 负责，互不直接依赖；
-    ///   · 布局矩形一律来自 <see cref="AluMetrics"/>；只有按字形动态排布的局部（页脚键帽、刻度标签）例外。
+    /// 分层架构：
+    ///   · Static Cache：机身（含 CNC 拉丝纹）、标题栏底板、凹槽外框、导轨、玻璃状态窗、
+    ///     主键槽、页脚键帽——只在尺寸 / DPI 变化时重建一次；
+    ///   · Dynamic Overlay：标题文字、窗口控制键、滑块、LED 与状态文字、主键状态——每帧只重画这些区域。
     ///
-    /// 局部重绘：<see cref="Draw"/> 接收失效矩形，与之不相交的区块整段跳过。
-    /// 悬停窗口控制键 / 按下主键这类高频小变化，只重画对应区块（见 <see cref="WindowControlsBounds"/>）。
+    /// 局部重绘：<see cref="Draw"/> 接收失效矩形，先贴静态底图，再只绘制与之相交的动态区块。
     /// </summary>
     internal sealed class AluPanelRenderer : IDisposable
     {
         private AluMetrics metrics;
         private AluFonts fonts;
         private Size cachedSize = Size.Empty;
-
+        private Bitmap staticCache;
         private bool disposed;
 
         /// <summary>面板当前状态（未锁定 / 已锁定 / 钩子不可用）。</summary>
         public AluPanelState State { get; set; }
 
-        /// <summary>指针悬停：最小化键。</summary>
-        public bool HoverMinimize { get; set; }
+        /// <summary>当前实际生效的锁定范围，用于状态窗副文案。</summary>
+        public LockPolicy.LockScope Scope { get; set; }
 
-        /// <summary>指针悬停：关闭键。</summary>
-        public bool HoverClose { get; set; }
+        /// <summary>滑块进度：0 = FREE（左），1 = HOLD（右）。由动画引擎 / 拖拽驱动。</summary>
+        public float SliderPosition { get; set; }
 
-        /// <summary>主操作键处于按下状态。</summary>
-        public bool PressMainButton { get; set; }
+        /// <summary>滑块是否正在被鼠标拖拽（投影略深）。</summary>
+        public bool DraggingSlider { get; set; }
+
+        /// <summary>主操作键悬停强度 0..1。</summary>
+        public float HoverMain { get; set; }
+
+        /// <summary>主操作键按压深度 0..1。</summary>
+        public float PressMain { get; set; }
+
+        /// <summary>最小化键悬停强度 0..1。</summary>
+        public float HoverMinimize { get; set; }
+
+        /// <summary>关闭（收进托盘）键悬停强度 0..1。</summary>
+        public float HoverClose { get; set; }
+
+        /// <summary>锁定态宝石 LED 呼吸相位 0..1。</summary>
+        public float LedBreath { get; set; }
 
         /// <summary>当前尺寸下的布局度量（未绘制过则按默认尺寸生成）。</summary>
         public AluMetrics Metrics
@@ -41,7 +55,9 @@ namespace KeyboardLock.Alu
             get
             {
                 if (metrics == null)
-                    metrics = AluMetrics.FromSize(cachedSize == Size.Empty ? new Size((int)AluMetrics.DesignWidth, (int)AluMetrics.DesignHeight) : cachedSize);
+                    metrics = AluMetrics.FromSize(cachedSize == Size.Empty
+                        ? new Size((int)AluMetrics.DesignWidth, (int)AluMetrics.DesignHeight)
+                        : cachedSize);
                 return metrics;
             }
         }
@@ -55,30 +71,28 @@ namespace KeyboardLock.Alu
         /// <summary>主操作键区块（含投影外扩）的失效矩形。</summary>
         public Rectangle MainButtonBounds
         {
-            get { return Rectangle.Ceiling(MainSlotDirtyRect(Metrics)); }
+            get { return Rectangle.Ceiling(Inflate(Metrics.MainSlot, 7f * Metrics.Scale)); }
+        }
+
+        /// <summary>滑块槽（含滑块投影）的失效矩形。</summary>
+        public Rectangle SliderBounds
+        {
+            get { return Rectangle.Ceiling(Inflate(Metrics.SliderBay, 7f * Metrics.Scale)); }
+        }
+
+        /// <summary>状态窗（含 LED 光晕）的失效矩形。</summary>
+        public Rectangle StatusBounds
+        {
+            get { return Rectangle.Ceiling(Inflate(Metrics.StatusWindow, 8f * Metrics.Scale)); }
         }
 
         /// <summary>绘制面板中与 clip 相交的部分。clip 取 PaintEventArgs.ClipRectangle。</summary>
         public void Draw(Graphics g, Size size, Rectangle clip)
         {
-            if (g == null || disposed)
+            if (g == null || disposed || size.Width <= 0 || size.Height <= 0)
                 return;
 
-            if (cachedSize != size)
-            {
-                cachedSize = size;
-                metrics = AluMetrics.FromSize(size);
-
-                // 字号跟着缩放走，尺寸变了必须重建字体集。
-                if (fonts != null)
-                {
-                    fonts.Dispose();
-                    fonts = null;
-                }
-            }
-
-            if (fonts == null)
-                fonts = new AluFonts(metrics.Scale);
+            EnsureResources(size);
 
             AluMetrics m = metrics;
             RectangleF c = clip;
@@ -88,29 +102,27 @@ namespace KeyboardLock.Alu
             {
                 g.SmoothingMode = SmoothingMode.AntiAlias;
                 g.PixelOffsetMode = PixelOffsetMode.HighQuality;
-                // 必须是 Default：HighQuality 会启用伽马校正混合，半透明高光会明显发白，
-                // 与浏览器（sRGB 直接混合）的观感对不上。
+                // 必须是 Default：HighQuality 会启用伽马校正混合，半透明高光会明显发白。
                 g.CompositingQuality = CompositingQuality.Default;
                 g.TextRenderingHint = System.Drawing.Text.TextRenderingHint.AntiAliasGridFit;
 
-                // 机身底色是其它区块的背景，内部按 clip 跳过不相交的顶部高光、边线与标题栏底色。
-                AluChassisPainter.Draw(g, m, c);
+                if (staticCache != null)
+                    g.DrawImageUnscaled(staticCache, 0, 0);
 
-                if (c.IntersectsWith(m.Module))
-                {
-                    AluChassisPainter.DrawRecessedModule(g, m);
-                    AluSliderBayPainter.Draw(g, m, fonts, State);
-                    AluStatusPainter.Draw(g, m, fonts, State);
-                }
+                if (c.IntersectsWith(m.SliderBoundsDirty()))
+                    AluSliderBayPainter.DrawThumb(g, m, fonts, SliderPosition, DraggingSlider);
 
-                if (c.IntersectsWith(MainSlotDirtyRect(m)))
-                    AluMainButtonPainter.Draw(g, m, fonts, State, PressMainButton);
+                if (c.IntersectsWith(m.StatusWindow))
+                    AluStatusPainter.DrawContent(g, m, fonts, State, Scope, LedBreath);
 
-                if (c.IntersectsWith(m.Footer))
-                    AluFooterPainter.Draw(g, m, fonts);
+                if (c.IntersectsWith(MainButtonBounds))
+                    AluMainButtonPainter.DrawKey(g, m, fonts, State, HoverMain, PressMain);
 
-                if (c.IntersectsWith(m.TitleBar))
-                    AluTitleBarPainter.Draw(g, m, fonts, State, HoverMinimize, HoverClose, c);
+                if (c.IntersectsWith(m.WindowTitle))
+                    AluTitleBarPainter.DrawTitle(g, m, fonts, State);
+
+                if (c.IntersectsWith(WindowControlsBounds))
+                    AluTitleBarPainter.DrawWindowKeys(g, m, HoverMinimize, HoverClose);
             }
             finally
             {
@@ -129,6 +141,8 @@ namespace KeyboardLock.Alu
                 return AluHitTarget.CloseToTray;
             if (m.MainButton.Contains(point))
                 return AluHitTarget.MainButton;
+            if (m.SliderBay.Contains(point))
+                return AluHitTarget.SliderBay;
             if (m.Module.Contains(point))
                 return AluHitTarget.ToggleModule;
             if (m.TitleBar.Contains(point))
@@ -142,9 +156,21 @@ namespace KeyboardLock.Alu
         {
             if (target == AluHitTarget.None)
                 return false;
-            if (target == AluHitTarget.ToggleModule || target == AluHitTarget.MainButton)
+            if (target == AluHitTarget.ToggleModule
+                || target == AluHitTarget.MainButton
+                || target == AluHitTarget.SliderBay)
                 return State != AluPanelState.Unavailable;
             return true;
+        }
+
+        /// <summary>释放静态底图（窗口隐藏入托盘时调用，交还大块位图内存）。</summary>
+        public void ReleaseStaticCache()
+        {
+            if (staticCache != null)
+            {
+                staticCache.Dispose();
+                staticCache = null;
+            }
         }
 
         public void Dispose()
@@ -153,6 +179,7 @@ namespace KeyboardLock.Alu
                 return;
             disposed = true;
 
+            ReleaseStaticCache();
             if (fonts != null)
             {
                 fonts.Dispose();
@@ -160,9 +187,58 @@ namespace KeyboardLock.Alu
             }
         }
 
-        private static RectangleF MainSlotDirtyRect(AluMetrics m)
+        private void EnsureResources(Size size)
         {
-            return Inflate(m.MainSlot, 6f * m.Scale);
+            if (cachedSize != size)
+            {
+                cachedSize = size;
+                metrics = AluMetrics.FromSize(size);
+
+                if (fonts != null)
+                {
+                    fonts.Dispose();
+                    fonts = null;
+                }
+
+                ReleaseStaticCache();
+            }
+
+            if (fonts == null)
+                fonts = new AluFonts(metrics.Scale);
+
+            if (staticCache == null)
+                BuildStaticCache(size);
+        }
+
+        private void BuildStaticCache(Size size)
+        {
+            Bitmap bitmap = new Bitmap(size.Width, size.Height, System.Drawing.Imaging.PixelFormat.Format32bppPArgb);
+            try
+            {
+                using (Graphics g = Graphics.FromImage(bitmap))
+                {
+                    g.SmoothingMode = SmoothingMode.AntiAlias;
+                    g.PixelOffsetMode = PixelOffsetMode.HighQuality;
+                    g.CompositingQuality = CompositingQuality.Default;
+                    g.TextRenderingHint = System.Drawing.Text.TextRenderingHint.AntiAliasGridFit;
+                    g.Clear(Color.Transparent);
+
+                    AluChassisPainter.DrawStatic(g, metrics);
+                    AluChassisPainter.DrawRecessedModule(g, metrics);
+                    AluSliderBayPainter.DrawRail(g, metrics, fonts);
+                    AluStatusPainter.DrawGlass(g, metrics);
+                    AluMainButtonPainter.DrawSlot(g, metrics);
+                    AluFooterPainter.Draw(g, metrics, fonts);
+                    AluTitleBarPainter.DrawWindowSlot(g, metrics);
+                }
+            }
+            catch (Exception)
+            {
+                bitmap.Dispose();
+                throw;
+            }
+
+            staticCache = bitmap;
         }
 
         private static RectangleF Inflate(RectangleF r, float by)
@@ -174,6 +250,17 @@ namespace KeyboardLock.Alu
         private static Rectangle Bounds(RectangleF r, float inflate)
         {
             return Rectangle.Ceiling(Inflate(r, inflate));
+        }
+    }
+
+    internal static class AluMetricsExtensions
+    {
+        /// <summary>滑块槽含投影的脏矩形。</summary>
+        public static RectangleF SliderBoundsDirty(this AluMetrics m)
+        {
+            RectangleF r = m.SliderBay;
+            r.Inflate(7f * m.Scale, 7f * m.Scale);
+            return r;
         }
     }
 }

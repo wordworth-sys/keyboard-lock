@@ -4,32 +4,37 @@ using System.Drawing;
 namespace KeyboardLock.Alu
 {
     /// <summary>
-    /// 页脚：Ctrl + Alt + U 三颗键帽（带凹陷井口）与右侧的蚀刻说明。
+    /// 页脚：MacBook 孤岛式 Ctrl + Alt + U 键帽与右侧蚀刻说明。
+    /// 键帽不做"贴纸式"白色顶面，而是用柔和内斜面与底部收边表现微凹指腹曲面。
     /// </summary>
     internal static class AluFooterPainter
     {
-        private const float MinKeycapWidth = 36f;   // CSS min-width: 38px（含边框）
-        private const float KeycapPadding = 16f;    // CSS padding: 0 8px
-        private const float WellPadding = 4f;       // CSS padding: 2px
-        private const float WellBorder = 2f;        // CSS border: 1px
-        private const float GroupGap = 5f;          // CSS gap: 5px
+        private const float MinKeycapWidth = 36f;
+        private const float KeycapPadding = 18f;
+        private const float WellPadding = 4f;
+        private const float GroupGap = 5f;
+        private const float PlusWidth = 9f;
+        private const float KeycapHeight = 28f;
 
         public static void Draw(Graphics g, AluMetrics m, AluFonts fonts)
         {
+            float s = m.Scale;
+            float wellY = m.Footer.Top + (m.Footer.Height - (KeycapHeight + WellPadding) * s) / 2f;
+
             float ctrlWidth = KeycapWidth(g, m, fonts, "Ctrl");
             float altWidth = KeycapWidth(g, m, fonts, "Alt");
             float uWidth = KeycapWidth(g, m, fonts, "U");
 
             float x = m.Footer.Left;
 
-            x = DrawKey(g, m, fonts, x, ctrlWidth, "Ctrl");
-            x = DrawPlus(g, m, fonts, x);
-            x = DrawKey(g, m, fonts, x, altWidth, "Alt");
-            x = DrawPlus(g, m, fonts, x);
-            DrawKey(g, m, fonts, x, uWidth, "U");
+            x = DrawKey(g, m, fonts, x, wellY, ctrlWidth, "Ctrl");
+            x = DrawPlus(g, m, fonts, x, wellY);
+            x = DrawKey(g, m, fonts, x, wellY, altWidth, "Alt");
+            x = DrawPlus(g, m, fonts, x, wellY);
+            DrawKey(g, m, fonts, x, wellY, uWidth, "U");
 
             AluText.Draw(g, "关闭窗口后仍在托盘运行", fonts.NoteLabel, AluPalette.EngravedNote, m.EngravedNote,
-                AluTextAlign.Right, 0f, AluPalette.EngravedNoteShadow, 1f * m.Scale);
+                AluTextAlign.Right, 0f, AluPalette.EngravedNoteShadow, 1f * s);
         }
 
         private static float KeycapWidth(Graphics g, AluMetrics m, AluFonts fonts, string label)
@@ -38,51 +43,42 @@ namespace KeyboardLock.Alu
             return Math.Max(MinKeycapWidth, textWidth + KeycapPadding);
         }
 
-        private static float DrawKey(Graphics g, AluMetrics m, AluFonts fonts, float x, float keycapWidth, string label)
+        private static float DrawKey(Graphics g, AluMetrics m, AluFonts fonts,
+            float x, float wellTop, float keycapWidth, string label)
         {
             float s = m.Scale;
-            // 井口比键帽四周各多出 padding + border；两者都是设计稿单位，必须一起乘 scale，
-            // 否则高 DPI 下键帽会比井口宽、挤到后面的「+」上。
-            float wellWidth = (keycapWidth + WellPadding + WellBorder) * s;
-            float wellHeight = (28f + WellPadding + WellBorder) * s;
+            float wellWidth = (keycapWidth + WellPadding) * s;
+            float wellHeight = (KeycapHeight + WellPadding) * s;
+            RectangleF well = new RectangleF(x, wellTop, wellWidth, wellHeight);
 
-            RectangleF well = new RectangleF(x, m.Footer.Top, wellWidth, wellHeight);
-
-            // 井口
             using (SolidBrush wellBrush = new SolidBrush(AluPalette.KeyWellFill))
                 AluSurface.FillRounded(g, well, m.KeyWellRadiusPx, wellBrush);
-            AluSurface.DrawInnerShadowTop(g, well, m.KeyWellRadiusPx, AluPalette.KeyWellInnerShadow, 3f * s);
 
-            AluSurface.DrawTopBand(g, well, m.KeyWellRadiusPx, AluPalette.KeyWellBorderTop, 1f * s, 1f * s);
-            AluSurface.DrawBottomBand(g, well, m.KeyWellRadiusPx, AluPalette.KeyWellBorderBottom, 1f * s, 1f * s);
+            AluSurface.DrawInnerShadowTop(g, well, m.KeyWellRadiusPx, AluPalette.KeyWellInnerShadow, 2.6f * s);
+            AluSurface.DrawTopBand(g, well, m.KeyWellRadiusPx, AluPalette.KeyWellBorderTop, 1f * s, 0.5f * s);
+            AluSurface.DrawBottomBand(g, well, m.KeyWellRadiusPx, AluPalette.KeyWellBorderBottom, 1f * s, 0.5f * s);
 
-            // 键帽
             RectangleF cap = new RectangleF(
-                well.X + (WellPadding / 2f + WellBorder / 2f) * s,
-                well.Y + (WellPadding / 2f + WellBorder / 2f) * s,
+                well.X + WellPadding / 2f * s,
+                well.Y + WellPadding / 2f * s,
                 keycapWidth * s,
-                28f * s);
+                KeycapHeight * s);
 
-            AluSurface.DrawDropShadow(g, cap, m.KeycapRadiusPx, AluPalette.KeycapShadow, 2f * s, 3f * s);
+            AluSurface.DrawDropShadow(g, cap, m.KeycapRadiusPx, Color.FromArgb(58, 0, 0, 0), 2f * s, 2.6f * s);
+            AluSurface.FillRoundedVerticalGradient(g, cap, m.KeycapRadiusPx,
+                AluPalette.KeycapStops, AluPalette.KeycapPositions);
+            AluSurface.DrawInnerTopLight(g, cap, m.KeycapRadiusPx, AluPalette.KeycapTopLight, 1.1f * s);
 
-            AluSurface.FillRoundedVerticalGradient(g, cap, m.KeycapRadiusPx, AluPalette.KeycapStops, AluPalette.KeycapPositions);
+            // 微凹指腹曲面：内缩 3px 的柔和暗带 + 底部一道极细反光，替代整块白色贴面。
+            RectangleF dish = new RectangleF(
+                cap.X + 3f * s,
+                cap.Y + 2.5f * s,
+                Math.Max(1f, cap.Width - 6f * s),
+                Math.Max(1f, cap.Height - 6f * s));
+            AluSurface.DrawInnerShadowTop(g, dish, 4f * s, Color.FromArgb(26, 15, 23, 42), 2.4f * s);
+            AluSurface.DrawInnerBottomEdge(g, dish, 4f * s, Color.FromArgb(120, 255, 255, 255), 1f * s);
 
-            AluSurface.DrawInnerTopLight(g, cap, m.KeycapRadiusPx, AluPalette.KeycapTopLight, 1f * s);
-
-            // 键帽顶面的二次曲面（CSS: .keycap::before）
-            RectangleF face = new RectangleF(
-                cap.X + 1f * s + 3.5f * s,
-                cap.Y + 1f * s + 2.5f * s,
-                cap.Width - 2f * s - 7f * s,
-                cap.Height - 1f * s - 2.5f * s - 5f * s);
-
-            if (face.Width > 0f && face.Height > 0f)
-            {
-                AluSurface.FillRoundedVerticalGradient(g, face, 3.5f * s, AluPalette.KeycapFaceStops, AluPalette.TwoStopPositions);
-
-                AluSurface.DrawInnerShadowTop(g, face, 3.5f * s, AluPalette.KeycapFaceShadow, 2f * s);
-                AluSurface.DrawInnerBottomEdge(g, face, 3.5f * s, AluPalette.KeycapFaceEdge, 1f * s);
-            }
+            AluSurface.DrawInnerBottomEdge(g, cap, m.KeycapRadiusPx, Color.FromArgb(54, 0, 0, 0), 2f * s);
 
             using (Pen pen = new Pen(AluPalette.KeycapBorder, 1f))
                 AluSurface.DrawRounded(g, cap, m.KeycapRadiusPx, pen);
@@ -93,13 +89,12 @@ namespace KeyboardLock.Alu
             return well.Right + GroupGap * s;
         }
 
-        private static float DrawPlus(Graphics g, AluMetrics m, AluFonts fonts, float x)
+        private static float DrawPlus(Graphics g, AluMetrics m, AluFonts fonts,
+            float x, float wellTop)
         {
             float s = m.Scale;
-            float width = 8f * s;
-            float height = 14f * s;
+            RectangleF rect = new RectangleF(x, wellTop, PlusWidth * s, (KeycapHeight + WellPadding) * s);
 
-            RectangleF rect = new RectangleF(x, m.Footer.Top + (m.Footer.Height - height) / 2f, width, height);
             AluText.Draw(g, "+", fonts.KeyLabel, AluPalette.PlusSign, rect,
                 AluTextAlign.Center, 0f, AluPalette.PlusSignShadow, 1f * s);
 

@@ -5,67 +5,78 @@ using System.Drawing.Drawing2D;
 namespace KeyboardLock.Alu
 {
     /// <summary>
-    /// 机械滑块槽：拉丝导轨、FREE / HOLD 刻度、可滑动的 LOCK 滑块。
-    /// 滑块位置直接由锁定状态决定（未锁定在左、已锁定在右）。
+    /// 机械滑块：拉丝导轨 + FREE / HOLD 刻度（静态层）与可拖拽的象牙白金属滑块（动态层）。
+    /// 滑块位置由 0..1 的浮点进度驱动，支持 120fps 阻尼动画与鼠标实时拖拽。
     /// </summary>
     internal static class AluSliderBayPainter
     {
-        public static void Draw(Graphics g, AluMetrics m, AluFonts fonts, AluPanelState state)
+        public static void DrawRail(Graphics g, AluMetrics m, AluFonts fonts)
         {
             RectangleF bay = m.SliderBay;
+            float s = m.Scale;
 
-            // 导轨底色 + 机械拉丝条纹（条纹裁在导轨圆角内）
-            AluSurface.FillRoundedVerticalGradient(g, bay, m.BayRadiusPx, AluPalette.RailStops, AluPalette.TwoStopPositions);
+            AluSurface.FillRoundedVerticalGradient(g, bay, m.BayRadiusPx,
+                AluPalette.RailStops, AluPalette.TwoStopPositions);
 
-            GraphicsState bayClip = AluSurface.ClipRounded(g, bay, m.BayRadiusPx);
-            AluSurface.FillVerticalStripes(g, bay, AluPalette.RailStripeLight, AluPalette.RailStripeDark,
-                4f * m.Scale, 2f * m.Scale);
-            g.Restore(bayClip);
+            // 条纹只铺在圆角直边区间内，天然不会从四角溢出。
+            float stripeLeft = bay.Left + m.BayRadiusPx;
+            float stripeRight = bay.Right - m.BayRadiusPx;
+            if (stripeRight > stripeLeft)
+            {
+                AluSurface.FillVerticalStripes(g,
+                    new RectangleF(stripeLeft, bay.Top, stripeRight - stripeLeft, bay.Height),
+                    AluPalette.RailStripeLight, AluPalette.RailStripeDark, 3f * s, 1f * s);
 
-            AluSurface.DrawInnerShadowTop(g, bay, m.BayRadiusPx, AluPalette.RailInnerShadow, 5f * m.Scale);
+                AluSurface.DrawInnerShadowTop(g, bay, m.BayRadiusPx, AluPalette.RailInnerShadow, 5f * s);
+            }
 
-            // 刻度文字（滑块会盖住其中一侧）
-            float labelY = m.Rail.Top + (m.Rail.Height - 12f * m.Scale) / 2f;
-            RectangleF freeRect = new RectangleF(m.Rail.Left + 8f * m.Scale, labelY, 60f * m.Scale, 12f * m.Scale);
-            RectangleF holdRect = new RectangleF(m.Rail.Right - 68f * m.Scale, labelY, 60f * m.Scale, 12f * m.Scale);
+            float labelHeight = 12f * s;
+            float labelY = m.Rail.Top + (m.Rail.Height - labelHeight) / 2f;
+            RectangleF freeRect = new RectangleF(m.Rail.Left + 10f * s, labelY, 56f * s, labelHeight);
+            RectangleF holdRect = new RectangleF(m.Rail.Right - 66f * s, labelY, 56f * s, labelHeight);
 
-            AluText.Draw(g, "FREE", fonts.RailLabel, AluPalette.RailLabel, freeRect, AluTextAlign.Left, 0f, Color.Transparent, 0f);
-            AluText.Draw(g, "HOLD", fonts.RailLabel, AluPalette.RailLabel, holdRect, AluTextAlign.Right, 0f, Color.Transparent, 0f);
-
-            // 滑块
-            RectangleF thumb = state == AluPanelState.Locked ? m.ThumbHold : m.ThumbFree;
-            DrawThumb(g, m, fonts, thumb);
+            AluText.Draw(g, "FREE", fonts.RailLabel, AluPalette.RailLabel, freeRect,
+                AluTextAlign.Left, 0.8f * s, Color.Transparent, 0f);
+            AluText.Draw(g, "HOLD", fonts.RailLabel, AluPalette.RailLabel, holdRect,
+                AluTextAlign.Right, 0.8f * s, Color.Transparent, 0f);
         }
 
-        private static void DrawThumb(Graphics g, AluMetrics m, AluFonts fonts, RectangleF thumb)
+        public static void DrawThumb(Graphics g, AluMetrics m, AluFonts fonts, float position, bool dragging)
         {
+            RectangleF thumb = m.ThumbRect(position);
             float radius = m.ThumbRadiusPx;
+            float s = m.Scale;
 
-            AluSurface.DrawDropShadow(g, thumb, radius, AluPalette.ThumbShadow, 3f * m.Scale, 6f * m.Scale);
+            AluSurface.DrawDropShadow(g, thumb, radius, Color.FromArgb(82, 0, 0, 0),
+                (dragging ? 3f : 2f) * s, (dragging ? 4.5f : 3.5f) * s);
 
-            AluSurface.FillRoundedVerticalGradient(g, thumb, radius, AluPalette.ThumbStops, AluPalette.ThumbPositions);
+            AluSurface.FillRoundedVerticalGradient(g, thumb, radius,
+                AluPalette.ThumbStops, AluPalette.ThumbPositions);
 
-            AluSurface.DrawInnerTopLight(g, thumb, radius, AluPalette.ThumbTopLight, 1.5f * m.Scale);
-            AluSurface.DrawInnerBottomEdge(g, thumb, radius, AluPalette.ThumbInset, 3f * m.Scale);
+            AluSurface.DrawInnerTopLight(g, thumb, radius, AluPalette.ThumbTopLight, 1.4f * s);
+            AluSurface.DrawInnerBottomEdge(g, thumb, radius, AluPalette.ThumbInset, 2f * s);
 
             using (Pen pen = new Pen(AluPalette.ThumbBorder, 1f))
                 AluSurface.DrawRounded(g, thumb, radius, pen);
 
-            // 左侧的 LOCK 铭牌
+            // 左侧 LOCK 铭牌与三条防滑槽作为一个整体在滑块内居中（视觉清单第 8 项）。
+            float labelWidth = AluText.MeasureWidth(g, "LOCK", fonts.ThumbLabel, 0.8f * s);
+            float ridgeWidth = 2f * s;
+            float ridgeGap = 3f * s;
+            float ridgeHeight = 22f * s;
+            float groupGap = 8f * s;
+            float ridgesWidth = 3f * ridgeWidth + 2f * ridgeGap;
+            float groupLeft = thumb.Left + (thumb.Width - (labelWidth + groupGap + ridgesWidth)) / 2f;
+
             RectangleF label = new RectangleF(
-                thumb.Left + 10f * m.Scale,
+                groupLeft,
                 thumb.Top,
-                thumb.Width * 0.6f,
+                labelWidth + 2f * s,
                 thumb.Height);
             AluText.Draw(g, "LOCK", fonts.ThumbLabel, AluPalette.ThumbText, label,
-                AluTextAlign.Left, 0f, AluPalette.ThumbTextShadow, 1f * m.Scale);
+                AluTextAlign.Left, 0.8f * s, AluPalette.ThumbTextShadow, 1f * s);
 
-            // 右侧的防滑棱
-            float ridgeWidth = 2f * m.Scale;
-            float ridgeGap = 3f * m.Scale;
-            float ridgeHeight = 22f * m.Scale;
-            float ridgeRight = thumb.Right - 10f * m.Scale;
-            float startX = ridgeRight - (3f * ridgeWidth + 2f * ridgeGap);
+            float startX = groupLeft + labelWidth + groupGap;
             float y = thumb.Top + (thumb.Height - ridgeHeight) / 2f;
 
             using (SolidBrush ridgeBrush = new SolidBrush(AluPalette.GripRidge))
@@ -75,7 +86,7 @@ namespace KeyboardLock.Alu
                 {
                     float x = startX + i * (ridgeWidth + ridgeGap);
                     g.FillRectangle(ridgeBrush, x, y, ridgeWidth, ridgeHeight);
-                    g.FillRectangle(highlightBrush, x + ridgeWidth, y, 1f * m.Scale, ridgeHeight);
+                    g.FillRectangle(highlightBrush, x + ridgeWidth, y, 1f * s, ridgeHeight);
                 }
             }
         }

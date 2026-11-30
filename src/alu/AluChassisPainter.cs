@@ -5,8 +5,8 @@ using System.Drawing.Drawing2D;
 namespace KeyboardLock.Alu
 {
     /// <summary>
-    /// 铝制机身：底色渐变、顶部高光、左右边缘反光、内斜面、标题栏底色与外边框。
-    /// 这一层只画「静态」结构，交互部件交给各自的 Painter。
+    /// 铝制机身（静态层）：CNC 拉丝纹、底色渐变、顶部漫反射高光、左右边缘反光、内斜面、
+    /// 标题栏底板与外轮廓压线。所有圆角均沿路径抗锯齿绘制，不存在方角溢出。
     /// </summary>
     internal static class AluChassisPainter
     {
@@ -14,87 +14,108 @@ namespace KeyboardLock.Alu
         private static readonly Color[] TopHighlightOuterSoft = { Color.FromArgb(0, 255, 255, 255) };
         private static readonly Color[] TopHighlightOuterCore = { Color.FromArgb(92, 255, 255, 255) };
 
-        public static void Draw(Graphics g, AluMetrics m, RectangleF clip)
+        public static void DrawStatic(Graphics g, AluMetrics m)
         {
             RectangleF chassis = m.Chassis;
             RectangleF content = m.ChassisContent;
             float radius = m.ChassisRadiusPx;
             float s = m.Scale;
 
-            GraphicsState savedClip = AluSurface.ClipRounded(g, chassis, radius);
+            // 1. 机身底色：沿圆角路径填充。
+            AluSurface.FillRoundedVerticalGradient(g, chassis, radius,
+                AluPalette.ChassisStops, AluPalette.ChassisPositions);
 
-            // 1. 机身底色：竖直多段渐变
-            AluSurface.FillVerticalGradient(g, chassis, AluPalette.ChassisStops, AluPalette.ChassisPositions);
-
-            // 2. 顶部径向高光（CSS: radial-gradient(125% 65% at 50% -6%, ...)）
-            // 外圈椭圆下沿最远到 0.382 * Height，下半部局部重绘时整段跳过。
-            if (clip.Top < chassis.Top + chassis.Height * 0.40f)
-                DrawTopHighlight(g, chassis);
-
-            // 3. 左右边缘反光（CSS: linear-gradient(90deg, ...)）
-            AluSurface.FillHorizontalGradient(g, chassis, AluPalette.ChassisEdgeStops, AluPalette.ChassisEdgePositions);
-
-            // 4. 内斜面：顶部高光、左右细白线、底部压边
-            if (clip.Top <= content.Y + 3f * s)
-                AluSurface.DrawInnerTopLight(g, content, radius - s, AluPalette.ChassisBevelTop, 2f * s);
-
-            if (clip.Left <= content.X + 2f * s || clip.Right >= content.Right - 2f * s)
+            // 2. CNC 水平拉丝纹：固定种子纹理只生成一次，沿圆角路径贴入。
+            int width = Math.Max(1, (int)Math.Ceiling(chassis.Width));
+            int height = Math.Max(1, (int)Math.Ceiling(chassis.Height));
+            using (Bitmap grain = AluSurface.CreateBrushedGrain(width, height,
+                AluPalette.BrushedGrainLight, AluPalette.BrushedGrainDark, 0x4B4C4B))
             {
-                using (SolidBrush sideBrush = new SolidBrush(AluPalette.ChassisBevelSide))
-                {
-                    g.FillRectangle(sideBrush, content.X, content.Y, 1.5f * s, content.Height);
-                    g.FillRectangle(sideBrush, content.Right - 1.5f * s, content.Y, 1.5f * s, content.Height);
-                }
+                if (grain != null)
+                    AluSurface.FillRoundedWithLayer(g, chassis, radius, grain);
             }
 
-            if (clip.Bottom >= content.Bottom - 5f * s)
-            {
-                using (SolidBrush bottomBrush = new SolidBrush(AluPalette.ChassisBottomRidge))
-                    g.FillRectangle(bottomBrush, content.X + 2f * s, content.Bottom - 3f * s, content.Width - 4f * s, 3f * s);
+            // 3. 顶部漫反射高光（CSS: radial-gradient(125% 65% at 50% -6%, ...)）
+            DrawTopHighlight(g, chassis, radius);
 
-                using (SolidBrush lineBrush = new SolidBrush(AluPalette.ChassisBevelBottomLine))
-                    g.FillRectangle(lineBrush, content.X + 2f * s, content.Bottom - 4f * s, content.Width - 4f * s, 1f * s);
+            // 4. 左右边缘反光：沿圆角路径填充水平渐变。
+            using (LinearGradientBrush edgeBrush = new LinearGradientBrush(
+                chassis, AluPalette.ChassisEdgeStops[0], AluPalette.ChassisEdgeStops[AluPalette.ChassisEdgeStops.Length - 1],
+                LinearGradientMode.Horizontal))
+            {
+                edgeBrush.WrapMode = WrapMode.TileFlipXY;
+                ColorBlend blend = new ColorBlend(AluPalette.ChassisEdgeStops.Length);
+                blend.Colors = AluPalette.ChassisEdgeStops;
+                blend.Positions = AluPalette.ChassisEdgePositions;
+                edgeBrush.InterpolationColors = blend;
+                AluSurface.FillRounded(g, chassis, radius, edgeBrush);
             }
 
-            // 5. 标题栏底色（含底部分隔线与线下 1px 高光）
-            if (clip.Top <= m.TitleBar.Bottom + 2f * s)
-                DrawTitleBar(g, m);
+            // 5. 顶部 1px 45° 倒角镜面亮线。
+            AluSurface.DrawInnerTopLight(g, content, radius - s, AluPalette.ChassisBevelTop, 1.6f * s);
 
-            g.Restore(savedClip);
+            // 6. 左右细白反光边（直边段，不会碰到圆角）。
+            using (SolidBrush sideBrush = new SolidBrush(AluPalette.ChassisBevelSide))
+            {
+                g.FillRectangle(sideBrush, content.X, content.Y + radius, 1.2f * s, content.Height - radius * 2f);
+                g.FillRectangle(sideBrush, content.Right - 1.2f * s, content.Y + radius, 1.2f * s, content.Height - radius * 2f);
+            }
 
-            // 6. 外边框
+            // 7. 底部倒角：沿圆角轮廓收暗 + 一道内侧白边。
+            AluSurface.DrawInnerBottomEdge(g, content, radius - s, AluPalette.ChassisBottomRidge, 2.4f * s);
+            AluSurface.DrawInnerBottomEdge(g, content, radius - 3f * s, AluPalette.ChassisBevelBottomLine, 1f * s);
+
+            // 8. 标题栏底板。
+            DrawTitleBar(g, m);
+
+            // 9. 精密 CNC 外轮廓压线。
             RectangleF border = new RectangleF(chassis.X + 0.5f, chassis.Y + 0.5f, chassis.Width - 1f, chassis.Height - 1f);
             using (Pen pen = new Pen(AluPalette.ChassisBorder, 1f))
                 AluSurface.DrawRounded(g, border, radius, pen);
         }
 
         /// <summary>
-        /// 凹槽模块的外框：滑块槽与状态窗共用的深色下沉面板。
+        /// 凹槽模块的外框（静态层）：滑块槽与状态窗共用的深色下沉面板。
         /// </summary>
         public static void DrawRecessedModule(Graphics g, AluMetrics m)
         {
             RectangleF module = m.Module;
             float s = m.Scale;
 
-            AluSurface.FillRoundedVerticalGradient(g, module, m.ModuleRadiusPx, AluPalette.ModuleStops, AluPalette.TwoStopPositions);
+            AluSurface.FillRoundedVerticalGradient(g, module, m.ModuleRadiusPx,
+                AluPalette.ModuleStops, AluPalette.TwoStopPositions);
 
             AluSurface.DrawInnerShadowTop(g, module, m.ModuleRadiusPx, AluPalette.ShadowStrong, 9f * s);
 
-            AluSurface.DrawTopBand(g, module, m.ModuleRadiusPx, AluPalette.ModuleBorderTop, 1.5f * s, 1f * s);
-            AluSurface.DrawBottomBand(g, module, m.ModuleRadiusPx, AluPalette.ModuleBorderBottom, 1.5f * s, 1f * s);
+            AluSurface.DrawTopBand(g, module, m.ModuleRadiusPx, AluPalette.ModuleBorderTop, 1.2f * s, 0.6f * s);
+            AluSurface.DrawBottomBand(g, module, m.ModuleRadiusPx, AluPalette.ModuleBorderBottom, 1.2f * s, 0.6f * s);
         }
 
-        private static void DrawTopHighlight(Graphics g, RectangleF chassis)
+        private static void DrawTopHighlight(Graphics g, RectangleF chassis, float radius)
         {
             float cx = chassis.Left + chassis.Width * 0.5f;
             float cy = chassis.Top - chassis.Height * 0.06f;
             float rx = chassis.Width * 1.25f;
             float ry = chassis.Height * 0.65f;
 
-            // 68% 圈：中心 alpha .36 → 外缘 0
-            AluSurface.FillRadialHighlight(g, cx, cy, rx * 0.68f, ry * 0.68f, Color.FromArgb(92, 255, 255, 255), TopHighlightOuterSoft);
-            // 38% 圈：中心 alpha .95 → 外缘 .36
-            AluSurface.FillRadialHighlight(g, cx, cy, rx * 0.38f, ry * 0.38f, Color.FromArgb(242, 255, 255, 255), TopHighlightOuterCore);
+            int width = Math.Max(1, (int)Math.Ceiling(chassis.Width));
+            int height = Math.Max(1, (int)Math.Ceiling(chassis.Height));
+
+            using (Bitmap layer = new Bitmap(width, height, System.Drawing.Imaging.PixelFormat.Format32bppPArgb))
+            {
+                using (Graphics lg = Graphics.FromImage(layer))
+                {
+                    lg.SmoothingMode = SmoothingMode.AntiAlias;
+                    lg.PixelOffsetMode = PixelOffsetMode.HighQuality;
+
+                    AluSurface.FillRadialHighlight(lg, cx, cy, rx * 0.68f, ry * 0.68f,
+                        Color.FromArgb(92, 255, 255, 255), TopHighlightOuterSoft);
+                    AluSurface.FillRadialHighlight(lg, cx, cy, rx * 0.38f, ry * 0.38f,
+                        Color.FromArgb(242, 255, 255, 255), TopHighlightOuterCore);
+                }
+
+                AluSurface.FillRoundedWithLayer(g, chassis, radius, layer);
+            }
         }
 
         private static void DrawTitleBar(Graphics g, AluMetrics m)
@@ -102,11 +123,20 @@ namespace KeyboardLock.Alu
             RectangleF bar = m.TitleBar;
             float s = m.Scale;
 
-            AluSurface.FillVerticalGradient(g, bar, AluPalette.TitleBarStops, AluPalette.TitleBarPositions);
+            using (GraphicsPath path = AluSurface.TopRoundedPath(bar, m.ChassisRadiusPx - s))
+            using (LinearGradientBrush brush = new LinearGradientBrush(bar,
+                AluPalette.TitleBarTop, AluPalette.TitleBarBottom, LinearGradientMode.Vertical))
+            {
+                ColorBlend blend = new ColorBlend(AluPalette.TitleBarStops.Length);
+                blend.Colors = AluPalette.TitleBarStops;
+                blend.Positions = AluPalette.TitleBarPositions;
+                brush.InterpolationColors = blend;
+                g.FillPath(brush, path);
+            }
 
-            AluSurface.DrawInnerTopLight(g, bar, m.ChassisRadiusPx - s, AluPalette.TitleBarBevel, 1.5f * s);
+            AluSurface.DrawInnerTopLight(g, bar, m.ChassisRadiusPx - s, AluPalette.TitleBarBevel, 1.2f * s);
 
-            // 底部分隔线 + 线下的一道白色高光
+            // 底部分隔线 + 线下的一道白色高光。
             using (SolidBrush borderBrush = new SolidBrush(AluPalette.TitleBarBorder))
                 g.FillRectangle(borderBrush, bar.X, bar.Bottom - 1f * s, bar.Width, 1f * s);
 
