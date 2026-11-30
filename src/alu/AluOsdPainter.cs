@@ -62,6 +62,7 @@ namespace KeyboardLock.Alu
     internal static class AluOsdPainter
     {
         public const float ShadowMargin = 12f;
+        public const float ScreenTopInset = 12f;
         public const float ExpandedWidth = 272f;
         public const float ExpandedHeight = 44f;
         public const float MiniWidth = 196f;
@@ -71,6 +72,23 @@ namespace KeyboardLock.Alu
         private const float ExpandedButtonHeight = 28f;
         private const float MiniButtonWidth = 42f;
         private const float MiniButtonHeight = 26f;
+
+        /// <summary>
+        /// 纯函数：计算分层窗口左上角的屏幕坐标（支持负坐标副屏与任意 DPI）。
+        /// slideOffsetPx 为收起/滑出动画的垂直偏移（0 = 完全展开）。
+        /// </summary>
+        public static Point WindowOrigin(Rectangle workArea, Size bitmapSize, float scale, int slideOffsetPx)
+        {
+            if (scale <= 0f)
+                scale = 1f;
+
+            int x = workArea.Left + (workArea.Width - bitmapSize.Width) / 2;
+            int y = workArea.Top
+                + (int)Math.Round(ScreenTopInset * scale)
+                - (int)Math.Round(ShadowMargin * scale)
+                + slideOffsetPx;
+            return new Point(x, y);
+        }
 
         public static Size BitmapSize(bool mini, float scale)
         {

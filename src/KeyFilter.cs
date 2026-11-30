@@ -133,6 +133,24 @@ internal sealed class KeyFilter
         hasPassTime = false;
     }
 
+    /// <summary>诊断：当前仍记录为"物理按住"的键位数（压测收尾必须为 0）。</summary>
+    internal int HeldCount
+    {
+        get { return CountBits(held); }
+    }
+
+    /// <summary>诊断：仍欠系统一个配对 KEYUP 的放行键数（压测收尾必须为 0）。</summary>
+    internal int PassedCount
+    {
+        get { return CountBits(passed); }
+    }
+
+    /// <summary>诊断：仍欠系统一个配对 KEYUP 的吞掉键数（压测收尾必须为 0）。</summary>
+    internal int SwallowedCount
+    {
+        get { return CountBits(swallowed); }
+    }
+
     /// <summary>处理一次按键事件（单层/未知设备，等价于全部键盘都受锁）。</summary>
     public int Process(int vk, int scanCode, bool isUp, uint time, bool locked)
     {
@@ -395,6 +413,21 @@ internal sealed class KeyFilter
             || slot == VK_LWIN
             || slot == VK_RWIN
             || slot == SlotAltGrFakeCtrl;
+    }
+
+    private static int CountBits(uint[] bits)
+    {
+        int count = 0;
+        for (int i = 0; i < bits.Length; i++)
+        {
+            uint value = bits[i];
+            while (value != 0)
+            {
+                value &= value - 1;
+                count++;
+            }
+        }
+        return count;
     }
 
     private static bool Get(uint[] bits, int i)

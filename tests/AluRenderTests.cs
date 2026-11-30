@@ -36,6 +36,7 @@ internal static class AluRenderTests
             Case("O1 OSD 展开胶囊 100%：四角透明、边缘半透明过渡、内部不透明", TestOsdExpandedAlpha),
             Case("O2 OSD 迷你胶囊 150%：尺寸等比、四角透明、锁定态宝石红 LED", TestOsdMiniHighDpi),
             Case("O3 OSD 未锁定绿色 LED、按钮命中区完全落在胶囊内", TestOsdUnlockedLedAndHitArea),
+            Case("O4 多屏异构 DPI 坐标纯函数：负坐标副屏 / 150% / 滑出偏移", TestOsdWindowOrigin),
         };
 
         foreach (var t in tests)
@@ -441,6 +442,27 @@ internal static class AluRenderTests
             RectangleF miniCapsule = AluOsdPainter.CapsuleBounds(true, 1.5f);
             Check(miniCapsule.Contains(miniButton), "mini button must stay inside mini capsule");
         }
+    }
+
+    private static void TestOsdWindowOrigin()
+    {
+        Size size100 = AluOsdPainter.BitmapSize(false, 1f);
+        Size size150 = AluOsdPainter.BitmapSize(false, 1.5f);
+
+        Point primary = AluOsdPainter.WindowOrigin(new Rectangle(0, 0, 1920, 1080), size100, 1f, 0);
+        Check(primary.X == (1920 - size100.Width) / 2, "primary x should be centered, got " + primary.X);
+        Check(primary.Y == 0, "100% capsule top inset equals shadow margin, got " + primary.Y);
+
+        Point negSecondary = AluOsdPainter.WindowOrigin(new Rectangle(-1920, 0, 1920, 1080), size100, 1f, 0);
+        Check(negSecondary.X == -1920 + (1920 - size100.Width) / 2,
+            "negative-coordinate secondary monitor must center correctly, got " + negSecondary.X);
+
+        Point hiDpi = AluOsdPainter.WindowOrigin(new Rectangle(0, 40, 2560, 1400), size150, 1.5f, 0);
+        Check(hiDpi.X == (2560 - size150.Width) / 2, "150% x must center exactly, got " + hiDpi.X);
+        Check(hiDpi.Y == 40, "150% y must respect work area top, got " + hiDpi.Y);
+
+        Point sliding = AluOsdPainter.WindowOrigin(new Rectangle(0, 0, 1920, 1080), size100, 1f, 28);
+        Check(sliding.Y == 28, "slide offset must be applied, got " + sliding.Y);
     }
 
     private static void CheckCornerTransparent(Bitmap bmp, string label)

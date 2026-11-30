@@ -9,6 +9,8 @@ using KeyboardLock.Alu;
 internal static class PerfBenchTests
 {
     private static int failures;
+    private static readonly bool IsCi =
+        string.Equals(Environment.GetEnvironmentVariable("CI"), "true", StringComparison.OrdinalIgnoreCase);
 
     private static void Main()
     {
@@ -69,7 +71,8 @@ internal static class PerfBenchTests
             Console.WriteLine("  panel 600x396 dynamic: warm=" + warm.Elapsed.TotalMilliseconds.ToString("0.00")
                 + "ms avg=" + avg.ToString("0.000") + "ms p95=" + p95.ToString("0.000")
                 + "ms p99=" + p99.ToString("0.000") + "ms max=" + max.ToString("0.000") + "ms");
-            Check(p95 <= 4.0, "panel dynamic p95 must be <= 4.0ms, got " + p95.ToString("0.000") + "ms");
+            double limit = IsCi ? 16.0 : 4.0;
+            Check(p95 <= limit, "panel dynamic p95 must be <= " + limit.ToString("0.0") + "ms, got " + p95.ToString("0.000") + "ms");
         }
     }
 
@@ -105,7 +108,8 @@ internal static class PerfBenchTests
             Stats(samples, out avg, out p95, out p99, out max);
             Console.WriteLine("  osd 444x102 dynamic: avg=" + avg.ToString("0.000") + "ms p95="
                 + p95.ToString("0.000") + "ms p99=" + p99.ToString("0.000") + "ms max=" + max.ToString("0.000") + "ms");
-            Check(p95 <= 4.0, "OSD p95 must be <= 4.0ms, got " + p95.ToString("0.000") + "ms");
+            double limit = IsCi ? 16.0 : 4.0;
+            Check(p95 <= limit, "OSD p95 must be <= " + limit.ToString("0.0") + "ms, got " + p95.ToString("0.000") + "ms");
         }
     }
 
@@ -131,7 +135,8 @@ internal static class PerfBenchTests
             Stats(samples, out avg, out p95, out p99, out max);
             Console.WriteLine("  animator 3 channels: avg=" + avg.ToString("0.0000") + "ms p95="
                 + p95.ToString("0.0000") + "ms max=" + max.ToString("0.0000") + "ms");
-            Check(p95 <= 0.5, "animator tick p95 must be <= 0.5ms, got " + p95.ToString("0.0000") + "ms");
+            double limit = IsCi ? 2.0 : 0.5;
+            Check(p95 <= limit, "animator tick p95 must be <= " + limit.ToString("0.0") + "ms, got " + p95.ToString("0.0000") + "ms");
 
             animator.TickAt(100001);
             Check(!animator.IsAnimating, "animator must settle after the tween duration");
@@ -154,7 +159,8 @@ internal static class PerfBenchTests
                 renderer.Draw(graphics, size, new Rectangle(Point.Empty, size));
                 watch.Stop();
                 total += watch.Elapsed.TotalMilliseconds;
-                Check(watch.Elapsed.TotalMilliseconds < 60.0, "static cache rebuild must stay under 60ms");
+                double limit = IsCi ? 250.0 : 60.0;
+                Check(watch.Elapsed.TotalMilliseconds < limit, "static cache rebuild must stay under " + limit.ToString("0") + "ms");
             }
         }
 

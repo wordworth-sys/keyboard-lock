@@ -24,7 +24,6 @@ internal sealed class AluOsdForm : Form
     private const uint MONITOR_DEFAULTTONEAREST = 2;
     private const int MDT_EFFECTIVE_DPI = 0;
 
-    private const float ScreenTopInset = 12f;
     private const float SlideDistance = 28f;
     private const int AutoHideMs = 2200;
     private const int UnlockedFeedbackMs = 1600;
@@ -303,10 +302,9 @@ internal sealed class AluOsdForm : Form
             fonts = new AluOsdFonts(scale);
 
         Size size = AluOsdPainter.BitmapSize(mini, scale);
-        bitmapX = work.Left + (work.Width - size.Width) / 2;
-        // 胶囊本体最终距屏幕顶 12dp；位图顶部预留了同样宽度的阴影区。
-        bitmapY = work.Top + (int)Math.Round(ScreenTopInset * scale)
-            - (int)Math.Round(AluOsdPainter.ShadowMargin * scale);
+        Point origin = AluOsdPainter.WindowOrigin(work, size, scale, 0);
+        bitmapX = origin.X;
+        bitmapY = origin.Y;
 
         return surface.EnsureSize(size.Width, size.Height);
     }
