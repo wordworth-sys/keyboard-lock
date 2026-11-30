@@ -33,10 +33,10 @@
 | :--- | :--- | :--- | :--- | :--- |
 | **Phase 0** | `[x] 完成` | 插件与 Skill 安装确认 | 环境与门禁已登记；`magpie-vision` 读图可用 | `ddcc649` |
 | **Config** | `[x] 完成` | `src\AppSettings.cs` + `src\LockPolicy.cs` + `tests\AppSettingsTests.cs` | 12/12 测试通过；便携优先/原子写入/损坏回退全部实测；两套构建 0 警告 | `6752793` |
-| **Sprint 1** | `[x] 完成（含红队返工）` | `VK_F24` 自检 + 可配置盲打口令解锁 | 红队 P0「线程计时器 ID 用错导致心跳从不运行」已修复；ProbeWatchdog 11/11；真实钩子集成测试 4 项通过（Start→注入 F24→钩子回执→Reinstall→Stop） | `待记录` |
-| **Sprint 2** | `[x] 完成` | `RawDeviceManager.cs` + `WM_INPUT` 混合分流 + 4 种模式 | RawDevice 23/23、KeyFilter 50/50（含双设备同键独立配对、跨设备修饰键、热键、在途切换）；真机枚举 `内置 1（ACPI\HPQ8002）· 外接 1（BLE）→ Auto 仅锁内置` | `待记录` |
-| **Sprint 3** | `[x] 完成` | `AluOsdForm.cs` + `AluOsdPainter.cs`（自动收起 / 常驻双模式） | 分层窗口逐像素 Alpha、`MA_NOACTIVATE`、顶部热区唤出、2.4s 呼吸 LED；OSD 测试 O1–O3 与 100%/150% 导出通过；3 轮看图修复标签挤压/灯座发黑 | `待记录` |
-| **Sprint 4** | `[x] 完成` | 早年苹果拟物 CNC 铝合金 UI 重构 + 视觉多轮精修 | 渲染测试 12/12；`--export-png` 导出 19 张全状态图；4 轮看图修复 CJK 度量、LED 灯座、键帽贴纸感、滑块投影与 LOCK 组居中 | `待记录` |
+| **Sprint 1** | `[x] 完成（含红队返工）` | `VK_F24` 自检 + 可配置盲打口令解锁 | 红队 P0「线程计时器 ID 用错导致心跳从不运行」已修复；ProbeWatchdog 11/11；真实钩子集成测试 4 项通过（Start→注入 F24→钩子回执→Reinstall→Stop） | `a27367d` |
+| **Sprint 2** | `[x] 完成` | `RawDeviceManager.cs` + `WM_INPUT` 混合分流 + 4 种模式 | RawDevice 23/23、KeyFilter 50/50（含双设备同键独立配对、跨设备修饰键、热键、在途切换）；真机枚举 `内置 1（ACPI\HPQ8002）· 外接 1（BLE）→ Auto 仅锁内置` | `a27367d` |
+| **Sprint 3** | `[x] 完成` | `AluOsdForm.cs` + `AluOsdPainter.cs`（自动收起 / 常驻双模式） | 分层窗口逐像素 Alpha、`MA_NOACTIVATE`、顶部热区唤出、2.4s 呼吸 LED；OSD 测试 O1–O3 与 100%/150% 导出通过；3 轮看图修复标签挤压/灯座发黑 | `8876a75` |
+| **Sprint 4** | `[x] 完成` | 早年苹果拟物 CNC 铝合金 UI 重构 + 视觉多轮精修 | 渲染测试 12/12；`--export-png` 导出 19 张全状态图；4 轮看图修复 CJK 度量、LED 灯座、键帽贴纸感、滑块投影与 LOCK 组居中 | `8876a75` |
 | **Sprint 5** | `[~] 进行中` | `AluAnimator.cs` 120fps 引擎 + 静态缓存 + 托盘低内存审计 | — | — |
 | **Sprint 6** | `[ ] 待开始` | 暴力混沌测试 + 7 天等效压测（2 轮全绿）+ `v3.0.0` 收口 | — | — |
 
