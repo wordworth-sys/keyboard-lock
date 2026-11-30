@@ -1,6 +1,7 @@
 using System;
 using System.Drawing;
 using System.Drawing.Drawing2D;
+using System.Drawing.Imaging;
 
 namespace KeyboardLock.Alu
 {
@@ -34,6 +35,7 @@ namespace KeyboardLock.Alu
         private AluPanelState scopeCacheState;
         private float scopeCacheScale = -1f;
         private float visualCacheScale = -1f;
+        private ImageAttributes glowAttributes;
         private bool disposed;
 
         public AluPanelState State { get; set; }
@@ -78,10 +80,10 @@ namespace KeyboardLock.Alu
             }
         }
 
-        /// <summary>圆盘区域（含柔和外溢光晕与投影）。</summary>
+        /// <summary>圆盘区域（与 AluDialPainter.GlowPadding 严格一致，避免呼吸光晕边缘被裁剪）。</summary>
         public Rectangle DialBounds
         {
-            get { return Bounds(Metrics.DialOuter, 18f * Metrics.Scale); }
+            get { return Bounds(Metrics.DialOuter, AluDialPainter.GlowPadding * Metrics.Scale); }
         }
 
         /// <summary>三段药丸区域（含外壳投影）。</summary>
@@ -119,10 +121,12 @@ namespace KeyboardLock.Alu
                 if (c.IntersectsWith(DialBounds))
                 {
                     EnsureVisualCaches();
+                    if (glowAttributes == null)
+                        glowAttributes = new ImageAttributes();
                     AluDialPainter.DrawDial(g, m, fonts, State, DialHover, DialPress,
                         LockProgress, LedBreath, dialNormalCache, dialLockedCache, dialDisabledCache,
                         ringNormalCache, ringLockedCache, ringDisabledCache,
-                        glowNormalCache, glowLockedCache, glowDisabledCache);
+                        glowNormalCache, glowLockedCache, glowDisabledCache, glowAttributes);
                 }
 
                 if (c.IntersectsWith(ScopeBounds))
@@ -202,6 +206,11 @@ namespace KeyboardLock.Alu
             ReleaseStaticCache();
             DisposeVisualCaches();
             DisposeScopeCache();
+            if (glowAttributes != null)
+            {
+                glowAttributes.Dispose();
+                glowAttributes = null;
+            }
             if (fonts != null)
             {
                 fonts.Dispose();

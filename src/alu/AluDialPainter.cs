@@ -17,9 +17,7 @@ namespace KeyboardLock.Alu
     {
         private const float RingWidth = 6.5f;
         private const float RingGrooveWidth = 14f;
-        private const float GlowPadding = 26f;
-
-        [ThreadStatic] private static ImageAttributes glowAttributes;
+        internal const float GlowPadding = 26f;
 
         public static void DrawGrooveStatic(Graphics g, AluMetrics m)
         {
@@ -104,7 +102,8 @@ namespace KeyboardLock.Alu
             float hover, float press, float lockProgress, float breath,
             Bitmap normalCache, Bitmap lockedCache, Bitmap disabledCache,
             Bitmap ringNormalCache, Bitmap ringLockedCache, Bitmap ringDisabledCache,
-            Bitmap glowNormalCache, Bitmap glowLockedCache, Bitmap glowDisabledCache)
+            Bitmap glowNormalCache, Bitmap glowLockedCache, Bitmap glowDisabledCache,
+            ImageAttributes glowAttributes)
         {
             if (hover < 0f) hover = 0f;
             if (hover > 1f) hover = 1f;
@@ -125,7 +124,7 @@ namespace KeyboardLock.Alu
 
             Bitmap glowCache = disabled ? glowDisabledCache : (locked ? glowLockedCache : glowNormalCache);
             float glowStrength = locked ? (0.38f + 0.62f * breath) : (disabled ? 0.34f : 0.42f);
-            DrawCachedGlow(g, m, glowCache, glowStrength);
+            DrawCachedGlow(g, m, glowCache, glowStrength, glowAttributes);
 
             Bitmap ringCache = disabled ? ringDisabledCache : (locked ? ringLockedCache : ringNormalCache);
             if (ringCache != null)
@@ -162,8 +161,8 @@ namespace KeyboardLock.Alu
             // 已锁定：内侧一圈暖红漫反射，强化下沉与金属受热感。
             if (locked)
             {
-                RectangleF warm = RectangleF.Inflate(discRect, -2f * s, -2f * s);
-                using (Pen pen = new Pen(AluPalette.DialWarmEdge, 1.2f * s))
+                RectangleF warm = RectangleF.Inflate(discRect, -1.2f * s, -1.2f * s);
+                using (Pen pen = new Pen(AluPalette.DialWarmEdge, 1.0f * s))
                     g.DrawEllipse(pen, warm);
             }
 
@@ -206,7 +205,8 @@ namespace KeyboardLock.Alu
             }
         }
 
-        private static void DrawCachedGlow(Graphics g, AluMetrics m, Bitmap glow, float alphaScale)
+        private static void DrawCachedGlow(Graphics g, AluMetrics m, Bitmap glow, float alphaScale,
+            ImageAttributes glowAttributes)
         {
             if (glow == null)
                 return;
@@ -224,11 +224,21 @@ namespace KeyboardLock.Alu
             matrix.Matrix33 = alphaScale;
             matrix.Matrix44 = 1f;
 
-            if (glowAttributes == null)
-                glowAttributes = new ImageAttributes();
-            glowAttributes.SetColorMatrix(matrix);
-            g.DrawImage(glow, new Rectangle(x, y, glow.Width, glow.Height),
-                0, 0, glow.Width, glow.Height, GraphicsUnit.Pixel, glowAttributes);
+            if (glowAttributes != null)
+            {
+                glowAttributes.SetColorMatrix(matrix);
+                g.DrawImage(glow, new Rectangle(x, y, glow.Width, glow.Height),
+                    0, 0, glow.Width, glow.Height, GraphicsUnit.Pixel, glowAttributes);
+            }
+            else
+            {
+                using (ImageAttributes fallback = new ImageAttributes())
+                {
+                    fallback.SetColorMatrix(matrix);
+                    g.DrawImage(glow, new Rectangle(x, y, glow.Width, glow.Height),
+                        0, 0, glow.Width, glow.Height, GraphicsUnit.Pixel, fallback);
+                }
+            }
         }
 
         private static void DrawRingBody(Graphics g, AluMetrics m, AluPanelState state)
@@ -317,14 +327,14 @@ namespace KeyboardLock.Alu
                     {
                         float dx = (x + 0.5f - cx) / radius;
                         float dist = (float)Math.Sqrt(dx * dx + dy * dy);
-                        if (dist >= 1.02f)
+                        float pixelDist = dist * radius;
+                        float edgeStart = radius - 1.0f;
+                        if (pixelDist >= edgeStart + 1.2f)
                             continue;
 
                         float coverage = 1f;
-                        if (dist > 1f)
-                            coverage = 1f - (dist - 1f) / 0.02f;
-                        else if (dist > 1f - 1.5f / radius)
-                            coverage = (1f - dist) * radius / 1.5f;
+                        if (pixelDist > edgeStart)
+                            coverage = 1f - (pixelDist - edgeStart) / 1.2f;
                         if (coverage <= 0f)
                             continue;
 
@@ -341,13 +351,20 @@ namespace KeyboardLock.Alu
 
                         double theta = Math.Atan2(dy, dx);
                         float sheen = (float)Math.Cos(2.0 * (theta - Math.PI / 4.0));
-                        float cd = (float)Math.Sin(dist * radius * 0.92);
-                        float vignette = 1f - 0.25f * (float)Math.Pow(dist, 4.0);
-                        float topGlint = (float)Math.Max(0.0, 1.0 - (dy + 1.0) / 0.9) * 0.03f;
-                        float lockTint = state == AluPanelState.Locked ? 1f + 0.04f * dist : 1f;
-                        float cone = 0.28f * sheen;
-                        float crescent = 1f - 0.14f * Math.Max(0f, dx * 0.55f + dy * 0.85f);
-                        float factor = 1f + cone + 0.040f * cd + topGlint;
+                        // 极细车床同心圆微纹：高频细密 + 轻微随机环抖动，消除粗大靶心水波纹。
+                        float groove1 = (float)Math.Sin(dist * radius * 2.55);
+                        float groove2 = (float)Math.Sin(dist * radius * 5.10);
+                        uint ringBucket = (uint)(dist * radius * 1.4f);
+                        uint ringHash = unchecked(ringBucket * 1664525u + 1013904223u);
+                        float ringJitter = ((ringHash >> 16) % 7u - 3f) * 0.002f;
+                        float cd = 0.009f * groove1 + 0.004f * groove2 + ringJitter;
+
+                        float vignette = 1f - 0.16f * (float)Math.Pow(dist, 4.0);
+                        float topGlint = (float)Math.Max(0.0, 1.0 - (dy + 1.0) / 0.9) * 0.025f;
+                        float lockTint = state == AluPanelState.Locked ? 1f + 0.025f * dist : 1f;
+                        float cone = 0.15f * sheen;
+                        float crescent = 1f - 0.11f * Math.Max(0f, dx * 0.55f + dy * 0.85f);
+                        float factor = 1f + cone + cd + topGlint;
                         factor *= vignette * crescent * lockTint;
                         if (disabled)
                             factor *= 0.78f;
@@ -388,7 +405,7 @@ namespace KeyboardLock.Alu
 
                 float size = bitmap.Width;
                 float cx = size / 2f;
-                float iconCenterY = size * 0.38f;
+                float iconCenterY = size * 0.365f;
                 bool locked = state == AluPanelState.Locked;
                 bool disabled = state == AluPanelState.Unavailable;
 
@@ -396,7 +413,7 @@ namespace KeyboardLock.Alu
                     : (locked ? AluPalette.DialLockedIcon : AluPalette.DialIcon);
                 DrawPadlock(g, cx, iconCenterY, locked, disabled, iconColor, size / 114f);
 
-                RectangleF textRect = new RectangleF(size * 0.08f, size * 0.54f, size * 0.84f, size * 0.20f);
+                RectangleF textRect = new RectangleF(size * 0.08f, size * 0.565f, size * 0.84f, size * 0.21f);
                 if (disabled)
                 {
                     AluText.Draw(g, "不可用", fonts.DialDisabled, AluPalette.DialDisabledText, textRect,
@@ -405,7 +422,7 @@ namespace KeyboardLock.Alu
                 else if (locked)
                 {
                     AluText.Draw(g, "已锁定", fonts.DialLocked, AluPalette.DialLockedText, textRect,
-                        AluTextAlign.Center, 0f, AluPalette.DialLockedTextShadow, 1f);
+                        AluTextAlign.Center, 0f, AluPalette.DialLockedTextShadow, 0.8f);
                 }
                 else
                 {
@@ -413,18 +430,21 @@ namespace KeyboardLock.Alu
                         AluTextAlign.Center, 0f, AluPalette.DialTextShadow, 1f);
                 }
 
-                // 左上柔和镜面反光，完全落在圆盘内部。
+                // 左上柔和镜面反光，完全落在圆盘内部，避免中心过曝。
                 AluSurface.FillRadialHighlight(g,
-                    size * 0.33f, size * 0.27f, size * 0.25f, size * 0.18f,
-                    Color.FromArgb(110, 255, 255, 255),
+                    size * 0.34f, size * 0.28f, size * 0.24f, size * 0.16f,
+                    Color.FromArgb(46, 255, 255, 255),
                     new Color[] { Color.FromArgb(0, 255, 255, 255) });
 
-                // 圆键顶部内倒角亮弧。
-                using (Pen topLight = new Pen(AluPalette.DialMetalHighlight, 1.4f))
+                // 圆键顶部内倒角亮弧（随圆盘缩放，避免高 DPI 下与边缘抗锯齿干涉）。
+                float discScale = size / 114f;
+                float rimInset = 1.6f * discScale;
+                using (Pen topLight = new Pen(AluPalette.DialMetalHighlight, 1.3f * discScale))
                 {
                     topLight.StartCap = LineCap.Round;
                     topLight.EndCap = LineCap.Round;
-                    g.DrawArc(topLight, 2f, 2f, size - 4f, size - 4f, 196f, 120f);
+                    g.DrawArc(topLight, rimInset, rimInset,
+                        size - rimInset * 2f, size - rimInset * 2f, 200f, 140f);
                 }
             }
         }
@@ -433,46 +453,52 @@ namespace KeyboardLock.Alu
             Color color, float scale)
         {
             float s = scale;
-            float bodyWidth = 26f * s;
-            float bodyHeight = 20f * s;
-            RectangleF body = new RectangleF(cx - bodyWidth / 2f, cy + 1f * s, bodyWidth, bodyHeight);
+            float bodyWidth = 20.5f * s;
+            float bodyHeight = 15.5f * s;
+            RectangleF body = new RectangleF(cx - bodyWidth / 2f, cy - 1.5f * s, bodyWidth, bodyHeight);
 
             using (SolidBrush fill = new SolidBrush(color))
             using (SolidBrush keyhole = new SolidBrush(disabled ? Color.FromArgb(150, 110, 116, 128) : Color.FromArgb(220, 255, 255, 255)))
             {
-                using (GraphicsPath bodyPath = AluSurface.RoundedPath(body, 4f * s))
+                using (GraphicsPath bodyPath = AluSurface.RoundedPath(body, 3.2f * s))
                     g.FillPath(fill, bodyPath);
 
                 // 锁孔：小圆 + 短竖槽。
                 float holeY = body.Top + bodyHeight * 0.42f;
-                float holeR = 2.3f * s;
+                float holeR = 1.9f * s;
                 g.FillEllipse(keyhole, cx - holeR, holeY - holeR, holeR * 2f, holeR * 2f);
-                g.FillRectangle(keyhole, cx - 0.8f * s, holeY, 1.6f * s, 4f * s);
+                g.FillRectangle(keyhole, cx - 0.7f * s, holeY, 1.4f * s, 3.4f * s);
 
                 if (locked)
                 {
                     using (SolidBrush ruby = new SolidBrush(AluPalette.DialKeyhole))
-                        g.FillEllipse(ruby, cx - 1.7f * s, holeY - 1.7f * s, 3.4f * s, 3.4f * s);
+                        g.FillEllipse(ruby, cx - 1.5f * s, holeY - 1.5f * s, 3.0f * s, 3.0f * s);
                 }
             }
 
-            using (Pen shackle = new Pen(color, 2.4f * s))
+            using (Pen shackle = new Pen(color, 2.5f * s))
             {
                 shackle.StartCap = LineCap.Round;
                 shackle.EndCap = LineCap.Round;
 
-                RectangleF arc = new RectangleF(cx - 10f * s, cy - 18f * s, 20f * s, 20f * s);
+                float shackleW = 12.2f * s;
+                float shackleR = shackleW / 2f;
                 if (locked)
                 {
-                    g.DrawArc(shackle, arc, 185f, 170f);
-                    g.DrawLine(shackle, cx - 10f * s, cy - 9f * s, cx - 10f * s, cy + 1f * s);
-                    g.DrawLine(shackle, cx + 10f * s, cy - 9f * s, cx + 10f * s, cy + 1f * s);
+                    RectangleF arc = new RectangleF(cx - shackleR, body.Top - 10.2f * s, shackleW, shackleW);
+                    g.DrawArc(shackle, arc, 180f, 180f);
+                    g.DrawLine(shackle, cx - shackleR, body.Top - 4.1f * s, cx - shackleR, body.Top + 1.2f * s);
+                    g.DrawLine(shackle, cx + shackleR, body.Top - 4.1f * s, cx + shackleR, body.Top + 1.2f * s);
                 }
                 else
                 {
-                    // 开锁：右侧仍连在锁体上，左侧短腿抬起，形成清晰开口。
-                    g.DrawArc(shackle, arc, 200f, 145f);
-                    g.DrawLine(shackle, cx + 9.6f * s, cy - 9.2f * s, cx + 9.6f * s, cy + 1f * s);
+                    // 开锁：锁梁向左抬起张开，右侧竖腿仍稳稳咬入锁体右侧，比例紧实耐看。
+                    float openX = cx - shackleR - 2.4f * s;
+                    float openTop = body.Top - 11.4f * s;
+                    RectangleF arc = new RectangleF(openX, openTop, shackleW, shackleW);
+                    g.DrawArc(shackle, arc, 180f, 180f);
+                    g.DrawLine(shackle, openX, openTop + shackleR, openX, body.Top - 3.6f * s);
+                    g.DrawLine(shackle, openX + shackleW, openTop + shackleR, openX + shackleW, body.Top + 1.2f * s);
                 }
             }
         }

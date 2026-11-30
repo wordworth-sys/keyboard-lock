@@ -6,8 +6,9 @@ using System.Drawing.Imaging;
 namespace KeyboardLock.Alu
 {
     /// <summary>
-    /// 方案 B 三段药丸范围拨钮：外壳为铣削凹槽，内部「内置 | 全部 | 外接」均分三区。
-    /// 当前实际生效范围呈物理下沉凹陷铝键 + 发光状态点；其余两段为凸起缎面银铝键。
+    /// 方案 B 三段一体药丸范围拨钮：外壳为铣削凹槽，内部「内置 | 全部 | 外接」共享一根完整药丸胶囊条
+    /// （左段左圆角、中段直角、右段右圆角，中间仅 1px 精密竖缝相接）。
+    /// 当前实际生效范围呈物理下沉凹陷铝键 + 柔和发光状态点；其余两段为凸起缎面银铝键。
     /// </summary>
     internal static class AluScopeBarPainter
     {
@@ -28,7 +29,7 @@ namespace KeyboardLock.Alu
                 AluSurface.DrawRounded(g, bar, m.ScopeBarRadiusPx, border);
         }
 
-        /// <summary>把三段药丸的完整基础态渲染到离屏位图（无悬停、无呼吸光晕），供 120fps 帧直接拷贝。</summary>
+        /// <summary>把三段一体药丸的基础态渲染到离屏位图，供 120fps 帧直接拷贝。</summary>
         public static Bitmap RenderBaseBitmap(AluMetrics m, AluFonts fonts,
             LockPolicy.LockScope scope, AluPanelState state)
         {
@@ -44,120 +45,281 @@ namespace KeyboardLock.Alu
                 g.Clear(Color.Transparent);
                 g.TranslateTransform(-m.ScopeBar.Left, -m.ScopeBar.Top);
 
+                RectangleF track = TrackRect(m);
+                float radius = track.Height / 2f;
                 int selectedIndex = ScopeIndex(scope);
+
                 for (int i = 0; i < 3; i++)
-                    DrawSegment(g, m, fonts, i, i == selectedIndex, state);
-                DrawDividers(g, m);
+                    DrawSegment(g, m, fonts, track, radius, i, i == selectedIndex, state);
+
+                DrawDividers(g, track, m.Scale);
+
+                using (Pen outer = new Pen(Color.FromArgb(215, AluPalette.ScopeUnselectedBorder.R,
+                        AluPalette.ScopeUnselectedBorder.G, AluPalette.ScopeUnselectedBorder.B), 1f))
+                    AluSurface.DrawRounded(g, track, radius, outer);
             }
             return bitmap;
         }
 
-        /// <summary>动态叠加：未选中段悬停提亮 + 锁定态选中段呼吸圆点光晕。</summary>
+        /// <summary>动态叠加：未选中段悬停提亮 + 锁定态选中段柔和呼吸光晕。</summary>
         public static void DrawOverlay(Graphics g, AluMetrics m, AluFonts fonts,
             LockPolicy.LockScope scope, AluPanelState state, int hoverIndex, float ledBreath)
         {
             float s = m.Scale;
+            RectangleF track = TrackRect(m);
+            float radius = track.Height / 2f;
             int selectedIndex = ScopeIndex(scope);
 
-            if (hoverIndex >= 0 && hoverIndex != selectedIndex)
+            if (hoverIndex >= 0 && hoverIndex <= 2 && hoverIndex != selectedIndex)
             {
-                RectangleF rect = m.ScopeSegmentRect(hoverIndex, 0.75f * s);
+                RectangleF hoverRect = SegmentRect(track, hoverIndex);
                 using (SolidBrush hover = new SolidBrush(AluPalette.ScopeHoverTint))
-                    AluSurface.FillRounded(g, rect, m.ScopeSegmentRadiusPx, hover);
+                using (GraphicsPath path = SegmentPath(hoverRect, radius, hoverIndex))
+                    g.FillPath(hover, path);
             }
 
             if (selectedIndex < 0 || state != AluPanelState.Locked)
                 return;
 
-            float dotSize = 6f * s;
-            RectangleF selected = m.ScopeSegmentRect(selectedIndex, 2.5f * s);
-            float dotX = selected.Left + 12f * s;
-            float dotY = selected.Top + (selected.Height - dotSize) / 2f;
+            RectangleF segRect = SegmentRect(track, selectedIndex);
+            string label = SegmentLabel(selectedIndex);
+            RectangleF dotRect;
+            RectangleF textRect;
+            ComputeSelectedLayout(g, fonts, segRect, label, s, out dotRect, out textRect);
+
             double breathe = ledBreath < 0f ? 0.0 : (ledBreath > 1f ? 1.0 : ledBreath);
-            int glowAlpha = (int)Math.Round(70 * (0.55 + 0.45 * breathe));
-            using (SolidBrush glow = new SolidBrush(Color.FromArgb(glowAlpha,
-                AluPalette.ScopeDotRed.R, AluPalette.ScopeDotRed.G, AluPalette.ScopeDotRed.B)))
-                g.FillEllipse(glow, dotX - 4f * s, dotY - 4f * s, dotSize + 8f * s, dotSize + 8f * s);
+            double maxAlpha = 0.24 + 0.34 * breathe;
+            AluSurface.DrawGlow(g, dotRect, AluPalette.ScopeDotRed, maxAlpha, 1.35f);
+            DrawDotCore(g, dotRect, AluPalette.ScopeDotRed, s);
+        }
+
+        private static RectangleF TrackRect(AluMetrics m)
+        {
+            float inset = 2f * m.Scale;
+            return new RectangleF(
+                m.ScopeBar.Left + inset,
+                m.ScopeBar.Top + inset,
+                Math.Max(3f, m.ScopeBar.Width - inset * 2f),
+                Math.Max(2f, m.ScopeBar.Height - inset * 2f));
+        }
+
+        private static RectangleF SegmentRect(RectangleF track, int index)
+        {
+            float segW = track.Width / 3f;
+            float left = track.Left + index * segW;
+            float right = index == 2 ? track.Right : track.Left + (index + 1) * segW;
+            return new RectangleF(left, track.Top, Math.Max(1f, right - left), track.Height);
+        }
+
+        private static GraphicsPath SegmentPath(RectangleF rect, float radius, int index)
+        {
+            if (index == 0)
+                return AluSurface.LeftRoundedPath(rect, radius);
+            if (index == 2)
+                return AluSurface.RightRoundedPath(rect, radius);
+
+            GraphicsPath middle = new GraphicsPath();
+            middle.AddRectangle(rect);
+            return middle;
         }
 
         private static void DrawSegment(Graphics g, AluMetrics m, AluFonts fonts,
-            int index, bool selected, AluPanelState state)
+            RectangleF track, float radius, int index, bool selected, AluPanelState state)
         {
             float s = m.Scale;
-            RectangleF rect = m.ScopeSegmentRect(index, (selected ? 1.5f : 0.75f) * s);
-            float radius = m.ScopeSegmentRadiusPx;
+            RectangleF rect = SegmentRect(track, index);
+
+            using (GraphicsPath segPath = SegmentPath(rect, radius, index))
+            {
+                Color[] stops = selected ? AluPalette.ScopeSelectedStops : AluPalette.ScopeUnselectedStops;
+                float[] pos = selected ? AluPalette.TwoStopPositions : AluPalette.ThreeStopPositions;
+                using (LinearGradientBrush brush = new LinearGradientBrush(
+                    rect, stops[0], stops[stops.Length - 1], LinearGradientMode.Vertical))
+                {
+                    brush.WrapMode = WrapMode.TileFlipXY;
+                    if (stops.Length > 2)
+                    {
+                        ColorBlend blend = new ColorBlend(stops.Length);
+                        blend.Colors = stops;
+                        blend.Positions = pos;
+                        brush.InterpolationColors = blend;
+                    }
+                    g.FillPath(brush, segPath);
+                }
+            }
 
             if (selected)
-            {
-                AluSurface.FillRoundedVerticalGradient(g, rect, radius,
-                    AluPalette.ScopeSelectedStops, AluPalette.TwoStopPositions);
-                AluSurface.DrawInnerShadowTop(g, rect, radius,
-                    AluPalette.ScopeSelectedInnerShadow, 5f * s);
-                AluSurface.DrawTopBand(g, rect, radius, Color.FromArgb(52, 0, 0, 0), 1f * s, 0.5f * s);
-                AluSurface.DrawInnerBottomEdge(g, rect, radius, AluPalette.ScopeShellLip, 1.2f * s);
-            }
+                DrawSelectedBevels(g, rect, radius, index, s);
             else
-            {
-                AluSurface.FillRoundedVerticalGradient(g, rect, radius,
-                    AluPalette.ScopeUnselectedStops, AluPalette.ThreeStopPositions);
-                AluSurface.DrawInnerTopLight(g, rect, radius, AluPalette.ScopeShellLip, 1f * s);
-                AluSurface.DrawInnerBottomEdge(g, rect, radius, Color.FromArgb(58, 0, 0, 0), 1.6f * s);
-            }
+                DrawUnselectedBevels(g, rect, radius, index, s);
 
-            using (Pen border = new Pen(Color.FromArgb(200, AluPalette.ScopeUnselectedBorder.R,
-                    AluPalette.ScopeUnselectedBorder.G, AluPalette.ScopeUnselectedBorder.B), selected ? 0.8f : 1f))
-                AluSurface.DrawRounded(g, rect, radius, border);
-
-            DrawSegmentContent(g, m, fonts, rect, index, selected, state);
+            DrawSegmentContent(g, fonts, rect, index, selected, state, s);
         }
 
-        private static void DrawDividers(Graphics g, AluMetrics m)
+        private static void DrawSelectedBevels(Graphics g, RectangleF rect, float radius, int index, float s)
         {
-            float s = m.Scale;
-            using (Pen divider = new Pen(Color.FromArgb(60, 40, 46, 54), 1f * s))
-            using (Pen dividerLight = new Pen(Color.FromArgb(90, 255, 255, 255), 1f * s))
+            using (Pen topShadow = new Pen(AluPalette.ScopeSelectedInnerShadow, 2.4f * s))
+            using (Pen topLine = new Pen(Color.FromArgb(62, 0, 0, 0), 1f * s))
+            using (Pen bottomCatch = new Pen(AluPalette.ScopeShellLip, 1.1f * s))
             {
-                for (int i = 1; i < 3; i++)
+                topShadow.StartCap = LineCap.Round;
+                topShadow.EndCap = LineCap.Round;
+                bottomCatch.StartCap = LineCap.Round;
+                bottomCatch.EndCap = LineCap.Round;
+
+                if (index == 0)
                 {
-                    float x = m.ScopeBar.Left + i * m.ScopeSegmentWidth;
-                    g.DrawLine(divider, x, m.ScopeBar.Top + 4f * s, x, m.ScopeBar.Bottom - 4f * s);
-                    g.DrawLine(dividerLight, x + 1f * s, m.ScopeBar.Top + 4f * s,
-                        x + 1f * s, m.ScopeBar.Bottom - 4f * s);
+                    using (GraphicsPath tp = AluSurface.LeftTopArcPath(rect, radius, 1.3f * s))
+                        g.DrawPath(topShadow, tp);
+                    using (GraphicsPath tl = AluSurface.LeftTopArcPath(rect, radius, 0.5f * s))
+                        g.DrawPath(topLine, tl);
+                    using (GraphicsPath bp = AluSurface.LeftBottomArcPath(rect, radius, 0.8f * s))
+                        g.DrawPath(bottomCatch, bp);
+                    using (LinearGradientBrush rightRecess = new LinearGradientBrush(
+                        new RectangleF(rect.Right - 4f * s, rect.Y, 4f * s, rect.Height),
+                        Color.FromArgb(0, 15, 23, 42), Color.FromArgb(38, 15, 23, 42), LinearGradientMode.Horizontal))
+                        g.FillRectangle(rightRecess, rect.Right - 4f * s, rect.Y + 1f * s, 4f * s, rect.Height - 2f * s);
+                }
+                else if (index == 2)
+                {
+                    using (GraphicsPath tp = AluSurface.RightTopArcPath(rect, radius, 1.3f * s))
+                        g.DrawPath(topShadow, tp);
+                    using (GraphicsPath tl = AluSurface.RightTopArcPath(rect, radius, 0.5f * s))
+                        g.DrawPath(topLine, tl);
+                    using (GraphicsPath bp = AluSurface.RightBottomArcPath(rect, radius, 0.8f * s))
+                        g.DrawPath(bottomCatch, bp);
+                    using (LinearGradientBrush leftRecess = new LinearGradientBrush(
+                        new RectangleF(rect.Left, rect.Y, 4f * s, rect.Height),
+                        Color.FromArgb(38, 15, 23, 42), Color.FromArgb(0, 15, 23, 42), LinearGradientMode.Horizontal))
+                        g.FillRectangle(leftRecess, rect.Left, rect.Y + 1f * s, 4f * s, rect.Height - 2f * s);
+                }
+                else
+                {
+                    using (LinearGradientBrush topGrad = new LinearGradientBrush(
+                        new RectangleF(rect.Left, rect.Y, rect.Width, 4.5f * s),
+                        Color.FromArgb(72, 15, 23, 42), Color.FromArgb(0, 15, 23, 42), LinearGradientMode.Vertical))
+                        g.FillRectangle(topGrad, rect.Left, rect.Y, rect.Width, 4.5f * s);
+                    g.DrawLine(topLine, rect.Left, rect.Y + 0.5f * s, rect.Right, rect.Y + 0.5f * s);
+                    g.DrawLine(bottomCatch, rect.Left, rect.Bottom - 0.8f * s, rect.Right, rect.Bottom - 0.8f * s);
+                    using (LinearGradientBrush leftRecess = new LinearGradientBrush(
+                        new RectangleF(rect.Left, rect.Y, 3.5f * s, rect.Height),
+                        Color.FromArgb(34, 15, 23, 42), Color.FromArgb(0, 15, 23, 42), LinearGradientMode.Horizontal))
+                        g.FillRectangle(leftRecess, rect.Left, rect.Y + 1f * s, 3.5f * s, rect.Height - 2f * s);
+                    using (LinearGradientBrush rightRecess = new LinearGradientBrush(
+                        new RectangleF(rect.Right - 3.5f * s, rect.Y, 3.5f * s, rect.Height),
+                        Color.FromArgb(0, 15, 23, 42), Color.FromArgb(34, 15, 23, 42), LinearGradientMode.Horizontal))
+                        g.FillRectangle(rightRecess, rect.Right - 3.5f * s, rect.Y + 1f * s, 3.5f * s, rect.Height - 2f * s);
                 }
             }
         }
 
-        private static void DrawSegmentContent(Graphics g, AluMetrics m, AluFonts fonts,
-            RectangleF rect, int index, bool selected, AluPanelState state)
+        private static void DrawUnselectedBevels(Graphics g, RectangleF rect, float radius, int index, float s)
         {
-            float s = m.Scale;
+            using (Pen topLight = new Pen(AluPalette.ScopeShellLip, 1.1f * s))
+            using (Pen botDark = new Pen(Color.FromArgb(52, 0, 0, 0), 1.5f * s))
+            {
+                topLight.StartCap = LineCap.Round;
+                topLight.EndCap = LineCap.Round;
+                botDark.StartCap = LineCap.Round;
+                botDark.EndCap = LineCap.Round;
+
+                if (index == 0)
+                {
+                    using (GraphicsPath tp = AluSurface.LeftTopArcPath(rect, radius, 0.8f * s))
+                        g.DrawPath(topLight, tp);
+                    using (GraphicsPath bp = AluSurface.LeftBottomArcPath(rect, radius, 0.9f * s))
+                        g.DrawPath(botDark, bp);
+                }
+                else if (index == 2)
+                {
+                    using (GraphicsPath tp = AluSurface.RightTopArcPath(rect, radius, 0.8f * s))
+                        g.DrawPath(topLight, tp);
+                    using (GraphicsPath bp = AluSurface.RightBottomArcPath(rect, radius, 0.9f * s))
+                        g.DrawPath(botDark, bp);
+                }
+                else
+                {
+                    g.DrawLine(topLight, rect.Left, rect.Y + 0.8f * s, rect.Right, rect.Y + 0.8f * s);
+                    g.DrawLine(botDark, rect.Left, rect.Bottom - 0.9f * s, rect.Right, rect.Bottom - 0.9f * s);
+                }
+            }
+        }
+
+        private static void DrawDividers(Graphics g, RectangleF track, float s)
+        {
+            float segW = track.Width / 3f;
+            using (SolidBrush dark = new SolidBrush(Color.FromArgb(160, 82, 90, 102)))
+            using (SolidBrush light = new SolidBrush(Color.FromArgb(145, 255, 255, 255)))
+            {
+                for (int i = 1; i < 3; i++)
+                {
+                    float x = track.Left + i * segW;
+                    g.FillRectangle(dark, x - 0.5f * s, track.Top + 1f * s, 1f * s, track.Height - 2f * s);
+                    g.FillRectangle(light, x + 0.5f * s, track.Top + 1f * s, 1f * s, track.Height - 2f * s);
+                }
+            }
+        }
+
+        private static void DrawSegmentContent(Graphics g, AluFonts fonts,
+            RectangleF rect, int index, bool selected, AluPanelState state, float s)
+        {
+            string label = SegmentLabel(index);
             RectangleF textRect = rect;
 
             if (selected)
             {
-                float dotSize = 6f * s;
-                float dotX = rect.Left + 12f * s;
-                float dotY = rect.Top + (rect.Height - dotSize) / 2f;
+                RectangleF dotRect;
+                ComputeSelectedLayout(g, fonts, rect, label, s, out dotRect, out textRect);
 
                 Color dotColor = state == AluPanelState.Locked
                     ? AluPalette.ScopeDotRed
                     : (state == AluPanelState.Unavailable ? AluPalette.RingAmber : AluPalette.ScopeDotGreen);
 
-                using (SolidBrush dot = new SolidBrush(dotColor))
-                    g.FillEllipse(dot, dotX, dotY, dotSize, dotSize);
-
-                using (Pen dotRim = new Pen(Color.FromArgb(120, 255, 255, 255), 1f * s))
-                    g.DrawEllipse(dotRim, dotX, dotY, dotSize, dotSize);
-
-                textRect = new RectangleF(rect.Left + 22f * s, rect.Top, rect.Width - 26f * s, rect.Height);
+                AluSurface.DrawGlow(g, dotRect, dotColor, 0.44, 1.25f);
+                DrawDotCore(g, dotRect, dotColor, s);
             }
 
-            string label = index == 0 ? "内置" : (index == 1 ? "全部" : "外接");
             Color textColor = selected ? AluPalette.ScopeTextSelected : AluPalette.ScopeTextUnselected;
-            Color shadow = selected ? Color.Transparent : AluPalette.DialTextShadow;
+            Color shadow = selected ? Color.FromArgb(200, 255, 255, 255) : AluPalette.DialTextShadow;
 
             AluText.Draw(g, label, fonts.ScopeLabel, textColor, textRect,
-                AluTextAlign.Center, 0f, shadow, 1f * s);
+                selected ? AluTextAlign.Left : AluTextAlign.Center, 0f, shadow, 1f * s);
+        }
+
+        private static void DrawDotCore(Graphics g, RectangleF dotRect, Color dotColor, float s)
+        {
+            using (SolidBrush dot = new SolidBrush(dotColor))
+                g.FillEllipse(dot, dotRect);
+
+            float specSize = Math.Max(1.2f, dotRect.Width * 0.30f);
+            using (SolidBrush spec = new SolidBrush(Color.FromArgb(205, 255, 255, 255)))
+                g.FillEllipse(spec, dotRect.Left + dotRect.Width * 0.20f,
+                    dotRect.Top + dotRect.Height * 0.18f, specSize, specSize * 0.78f);
+
+            using (Pen dotRim = new Pen(Color.FromArgb(120, 255, 255, 255), 0.75f * s))
+                g.DrawEllipse(dotRim, dotRect);
+        }
+
+        private static void ComputeSelectedLayout(Graphics g, AluFonts fonts, RectangleF rect,
+            string label, float s, out RectangleF dotRect, out RectangleF textRect)
+        {
+            float dotSize = 6.2f * s;
+            float dotGap = 5.5f * s;
+            float labelW = AluText.MeasureWidth(g, label, fonts.ScopeLabel, 0f);
+            float groupW = dotSize + dotGap + labelW;
+            float left = rect.Left + (rect.Width - groupW) / 2f;
+
+            dotRect = new RectangleF(left, rect.Top + (rect.Height - dotSize) / 2f, dotSize, dotSize);
+            textRect = new RectangleF(dotRect.Right + dotGap, rect.Top, labelW + 2f * s, rect.Height);
+        }
+
+        private static string SegmentLabel(int index)
+        {
+            if (index == 0)
+                return "内置";
+            if (index == 2)
+                return "外接";
+            return "全部";
         }
 
         private static int ScopeIndex(LockPolicy.LockScope scope)

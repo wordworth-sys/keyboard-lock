@@ -222,18 +222,18 @@ namespace KeyboardLock.Alu
         public static readonly Color RingAmber = Html("#F59E0B");
         public static readonly Color RingAmberInner = Html("#FEF3C7");
 
-        public static readonly Color DialMetalTop = Html("#F4F7FB");
-        public static readonly Color DialMetalUpper = Html("#D8DFE8");
-        public static readonly Color DialMetalMid = Html("#B4BFCE");
-        public static readonly Color DialMetalBottom = Html("#9AA6B7");
+        public static readonly Color DialMetalTop = Html("#EEF2F6");
+        public static readonly Color DialMetalUpper = Html("#E1E6EE");
+        public static readonly Color DialMetalMid = Html("#CFD6E1");
+        public static readonly Color DialMetalBottom = Html("#BDC6D3");
         public static readonly Color DialMetalEdge = Html("#737C88");
-        public static readonly Color DialMetalHighlight = Alpha("#FFFFFF", 0.95);
-        public static readonly Color DialMetalShadow = Alpha("#000000", 0.38);
+        public static readonly Color DialMetalHighlight = Alpha("#FFFFFF", 0.92);
+        public static readonly Color DialMetalShadow = Alpha("#000000", 0.36);
 
         public static readonly Color DialText = Html("#38414E");
-        public static readonly Color DialTextShadow = Alpha("#FFFFFF", 0.92);
-        public static readonly Color DialLockedText = Html("#C8231A");
-        public static readonly Color DialLockedTextShadow = Alpha("#FFF5F3", 0.90);
+        public static readonly Color DialTextShadow = Alpha("#FFFFFF", 0.72);
+        public static readonly Color DialLockedText = Html("#C42018");
+        public static readonly Color DialLockedTextShadow = Alpha("#FFFFFF", 0.42);
         public static readonly Color DialDisabledText = Html("#6B7280");
         public static readonly Color DialIcon = Html("#343C48");
         public static readonly Color DialLockedIcon = Html("#4B1416");

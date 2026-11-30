@@ -59,6 +59,108 @@ namespace KeyboardLock.Alu
             return path;
         }
 
+        /// <summary>只有左侧圆角、右侧直边的路径（三段药丸左段）。</summary>
+        public static GraphicsPath LeftRoundedPath(RectangleF r, float radius)
+        {
+            GraphicsPath path = new GraphicsPath();
+            if (r.Width <= 0f || r.Height <= 0f)
+                return path;
+
+            float d = Math.Min(radius * 2f, Math.Min(r.Width * 2f, r.Height));
+            if (d <= 0f)
+            {
+                path.AddRectangle(r);
+                return path;
+            }
+
+            float rr = d / 2f;
+            path.AddArc(r.X, r.Y, d, d, 180f, 90f);
+            path.AddLine(r.X + rr, r.Y, r.Right, r.Y);
+            path.AddLine(r.Right, r.Bottom, r.X + rr, r.Bottom);
+            path.AddArc(r.X, r.Bottom - d, d, d, 90f, 90f);
+            path.CloseFigure();
+            return path;
+        }
+
+        /// <summary>只有右侧圆角、左侧直边的路径（三段药丸右段）。</summary>
+        public static GraphicsPath RightRoundedPath(RectangleF r, float radius)
+        {
+            GraphicsPath path = new GraphicsPath();
+            if (r.Width <= 0f || r.Height <= 0f)
+                return path;
+
+            float d = Math.Min(radius * 2f, Math.Min(r.Width * 2f, r.Height));
+            if (d <= 0f)
+            {
+                path.AddRectangle(r);
+                return path;
+            }
+
+            float rr = d / 2f;
+            path.AddLine(r.X, r.Y, r.Right - rr, r.Y);
+            path.AddArc(r.Right - d, r.Y, d, d, 270f, 90f);
+            path.AddArc(r.Right - d, r.Bottom - d, d, d, 0f, 90f);
+            path.AddLine(r.Right - rr, r.Bottom, r.X, r.Bottom);
+            path.CloseFigure();
+            return path;
+        }
+
+        /// <summary>左圆角段的上沿弧线（左弧 → 上直边至右端）。</summary>
+        public static GraphicsPath LeftTopArcPath(RectangleF r, float radius, float inset)
+        {
+            RectangleF inner = RectangleF.Inflate(r, -inset, -inset);
+            GraphicsPath path = new GraphicsPath();
+            if (inner.Width <= 1f || inner.Height <= 1f)
+                return path;
+
+            float d = Math.Max(1f, Math.Min((radius - inset) * 2f, inner.Height));
+            path.AddArc(inner.X, inner.Y, d, d, 180f, 90f);
+            path.AddLine(inner.X + d / 2f, inner.Y, r.Right, inner.Y);
+            return path;
+        }
+
+        /// <summary>左圆角段的下沿弧线（右端 → 底直边 → 左下弧）。</summary>
+        public static GraphicsPath LeftBottomArcPath(RectangleF r, float radius, float inset)
+        {
+            RectangleF inner = RectangleF.Inflate(r, -inset, -inset);
+            GraphicsPath path = new GraphicsPath();
+            if (inner.Width <= 1f || inner.Height <= 1f)
+                return path;
+
+            float d = Math.Max(1f, Math.Min((radius - inset) * 2f, inner.Height));
+            path.AddLine(r.Right, inner.Bottom, inner.X + d / 2f, inner.Bottom);
+            path.AddArc(inner.X, inner.Bottom - d, d, d, 90f, 90f);
+            return path;
+        }
+
+        /// <summary>右圆角段的上沿弧线（左端 → 上直边 → 右上弧）。</summary>
+        public static GraphicsPath RightTopArcPath(RectangleF r, float radius, float inset)
+        {
+            RectangleF inner = RectangleF.Inflate(r, -inset, -inset);
+            GraphicsPath path = new GraphicsPath();
+            if (inner.Width <= 1f || inner.Height <= 1f)
+                return path;
+
+            float d = Math.Max(1f, Math.Min((radius - inset) * 2f, inner.Height));
+            path.AddLine(r.X, inner.Y, inner.Right - d / 2f, inner.Y);
+            path.AddArc(inner.Right - d, inner.Y, d, d, 270f, 90f);
+            return path;
+        }
+
+        /// <summary>右圆角段的下沿弧线（右下弧 → 底直边 → 左端）。</summary>
+        public static GraphicsPath RightBottomArcPath(RectangleF r, float radius, float inset)
+        {
+            RectangleF inner = RectangleF.Inflate(r, -inset, -inset);
+            GraphicsPath path = new GraphicsPath();
+            if (inner.Width <= 1f || inner.Height <= 1f)
+                return path;
+
+            float d = Math.Max(1f, Math.Min((radius - inset) * 2f, inner.Height));
+            path.AddArc(inner.Right - d, inner.Bottom - d, d, d, 0f, 90f);
+            path.AddLine(inner.Right - d / 2f, inner.Bottom, r.X, inner.Bottom);
+            return path;
+        }
+
         /// <summary>圆角矩形上沿（左弧 → 顶边 → 右弧）。inset 为向内收缩量。</summary>
         public static GraphicsPath TopArcPath(RectangleF r, float radius, float inset)
         {

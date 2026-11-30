@@ -246,20 +246,41 @@ internal static class AluRenderTests
         {
             AluMetrics m = AluMetrics.FromSize(size);
             int y = (int)(m.ScopeBar.Top + m.ScopeBar.Height / 2f);
-            int dot0 = (int)(m.ScopeBar.Left + 15f);
-            int dot1 = (int)(m.ScopeBar.Left + m.ScopeSegmentWidth + 15f);
+            int seg0Left = (int)(m.ScopeBar.Left + 8);
+            int seg0Mid = (int)(m.ScopeBar.Left + m.ScopeSegmentWidth * 0.55f);
+            int seg1Left = (int)(m.ScopeBar.Left + m.ScopeSegmentWidth + 8);
+            int seg1Mid = (int)(m.ScopeBar.Left + m.ScopeSegmentWidth * 1.55f);
 
-            Color greenDot = builtIn.GetPixel(dot0, y);
-            Check(greenDot.G > greenDot.R + 35, "built-in selected dot must be green, got " + Fmt(greenDot));
+            bool foundDot0 = HasGreenDotPixel(builtIn, seg0Left, seg0Mid, y - 3, y + 3);
+            Check(foundDot0, "built-in selected segment must contain centered green dot");
 
-            Color allDot = all.GetPixel(dot1, y);
-            Check(allDot.G > allDot.R + 35, "all-keyboards selected dot must be green, got " + Fmt(allDot));
+            bool foundDot1 = HasGreenDotPixel(all, seg1Left, seg1Mid, y - 3, y + 3);
+            Check(foundDot1, "all-keyboards selected segment must contain centered green dot");
 
-            Color selectedFill = builtIn.GetPixel((int)(m.ScopeBar.Left + 30), (int)(m.ScopeBar.Top + 5));
-            Color unselectedFill = builtIn.GetPixel((int)(m.ScopeBar.Left + m.ScopeSegmentWidth + 20), (int)(m.ScopeBar.Top + 5));
+            // 一体三段药丸中缝验证：段 0 与段 1 交界上/下沿（Top+4, Bottom-4）绝不露出背景壳色灰缝
+            int seamX = (int)Math.Round(m.ScopeBar.Left + m.ScopeSegmentWidth);
+            Color seamTop = builtIn.GetPixel(seamX, (int)(m.ScopeBar.Top + 4));
+            Color bgRef = builtIn.GetPixel((int)(m.ScopeBar.Left + m.ScopeSegmentWidth), (int)(m.ScopeBar.Top - 6));
+            Check(ColorDistance(seamTop, bgRef) > 25,
+                "unified scope pill must not leave V-notch background gap at seam, seam=" + Fmt(seamTop) + " bg=" + Fmt(bgRef));
+
+            Color selectedFill = builtIn.GetPixel((int)(m.ScopeBar.Left + 24), (int)(m.ScopeBar.Top + 6));
+            Color unselectedFill = builtIn.GetPixel((int)(m.ScopeBar.Left + m.ScopeSegmentWidth + 24), (int)(m.ScopeBar.Top + 6));
             Check(selectedFill.R != unselectedFill.R || selectedFill.G != unselectedFill.G,
                 "selected segment must differ from unselected satin key");
         }
+    }
+
+    private static bool HasGreenDotPixel(Bitmap bmp, int xStart, int xEnd, int yStart, int yEnd)
+    {
+        for (int y = yStart; y <= yEnd; y++)
+            for (int x = xStart; x <= xEnd; x++)
+            {
+                Color c = bmp.GetPixel(x, y);
+                if (c.G > c.R + 40 && c.G > 150)
+                    return true;
+            }
+        return false;
     }
 
     private static void TestRoundedCornerNoSpill()
