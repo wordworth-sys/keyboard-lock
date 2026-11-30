@@ -92,7 +92,12 @@ public class KeyboardLockForm : Form
         }
 
         KeyboardHook.HotkeyToggled += OnHotkeyToggled;
+        KeyboardHook.ProbeFaulted += OnProbeFaulted;
         Shown += OnFormShown;
+
+        // 配置必须在第一次装钩子前加载好：口令热更新到状态机，锁定模式稍后由设备拓扑解析。
+        AppSettings.EnsureLoaded();
+        KeyboardHook.SetPassphrase(AppSettings.Passphrase);
 
         // 锁屏 / 切换用户 / 睡眠期间，低层钩子收不到任何 KEYUP：回来后清掉残留的"按住"状态，
         // 睡眠唤醒后再顺手重装一次钩子，防止系统在此期间静默摘除了它。
@@ -225,6 +230,19 @@ public class KeyboardLockForm : Form
     {
         // 在钩子线程上被调用：只投递，绝不在这里做任何耗时操作。
         PostToUiThread(OnLockStateChanged);
+    }
+
+    private void OnProbeFaulted()
+    {
+        // 钩子线程判定自检探针超时：封送回 UI 线程重装，避免在钩子线程里 Join 自己。
+        PostToUiThread(ReinstallAfterProbeFault);
+    }
+
+    private void ReinstallAfterProbeFault()
+    {
+        ReinstallHook();
+        if (hookAvailable)
+            KeyboardHook.NoteSelfHealed();
     }
 
     /// <summary>把一个动作封送到 UI 线程执行；窗口句柄已销毁时静默丢弃。</summary>
@@ -439,6 +457,7 @@ public class KeyboardLockForm : Form
 
         reallyExit = true;
         KeyboardHook.HotkeyToggled -= OnHotkeyToggled;
+        KeyboardHook.ProbeFaulted -= OnProbeFaulted;
         // SystemEvents 是进程级静态事件：不注销会让本窗体对象一直被它引用。
         SystemEvents.SessionSwitch -= OnSessionSwitch;
         SystemEvents.PowerModeChanged -= OnPowerModeChanged;

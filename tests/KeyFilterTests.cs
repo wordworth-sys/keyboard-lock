@@ -6,6 +6,8 @@ internal static class KeyFilterTests
 {
     const int P = KeyFilter.Pass, B = KeyFilter.Block, T = KeyFilter.ToggleLock;
     const int LCTRL = 0xA2, RCTRL = 0xA3, LALT = 0xA4, RALT = 0xA5, U = 0x55, A = 0x41, LSHIFT = 0xA0;
+    const int N = 0x4E, L = 0x4C, O = 0x4F, C = 0x43, K = 0x4B, X = 0x58;
+    const int F24 = 0x87, NUM1 = 0x61, NUM2 = 0x62;
     const int SC_LCTRL = 0x1D, SC_FAKE_LCTRL = 0x21D;
 
     static int failures;
@@ -16,8 +18,23 @@ internal static class KeyFilterTests
         readonly KeyFilter f = new KeyFilter();
         public bool Locked;
         public uint Now;
+        public LockPolicy.RawKeyboardKind Kind = LockPolicy.RawKeyboardKind.Unknown;
+        public LockPolicy.LockScope Scope = LockPolicy.LockScope.AllKeyboards;
         readonly string name;
         public Rig(string name, bool locked, uint start = 1000) { this.name = name; Locked = locked; Now = start; }
+
+        public Rig Configure(LockPolicy.RawKeyboardKind kind, LockPolicy.LockScope scope)
+        {
+            Kind = kind;
+            Scope = scope;
+            return this;
+        }
+
+        public Rig Passphrase(string value)
+        {
+            f.SetPassphrase(value);
+            return this;
+        }
 
         public Rig Down(int vk, int expect, uint dt = 30, int scan = 0) { return Feed(vk, scan, false, expect, dt); }
         public Rig Up(int vk, int expect, uint dt = 30, int scan = 0) { return Feed(vk, scan, true, expect, dt); }
@@ -27,10 +44,19 @@ internal static class KeyFilterTests
             return this;
         }
 
+        public Rig Type(char c, int expect, uint dt = 30)
+        {
+            int vk = char.IsDigit(c) ? (int)c : (int)char.ToUpperInvariant(c);
+            Down(vk, expect, dt);
+            // 口令最后一个键的 KEYDOWN 返回 ToggleLock，其 KEYUP 仍必须按 swallowed 吞掉。
+            Up(vk, expect == T ? B : expect);
+            return this;
+        }
+
         Rig Feed(int vk, int scan, bool up, int expect, uint dt)
         {
             Now = unchecked(Now + dt);
-            int got = f.Process(vk, scan, up, Now, Locked);
+            int got = f.Process(vk, scan, up, Now, Locked, Kind, Scope);
             if (got == T) Locked = !Locked;
             if (got != expect)
             {
@@ -194,6 +220,138 @@ internal static class KeyFilterTests
                     .Down(LCTRL, B, dt: 8000).Down(LALT, B).Down(U, T)
                     .Down(A, P, dt: 8000).Up(A, P)
                     .AssertLocked(false)),
+
+            Case("S1-1 默认口令 unlock 锁定态准确解锁，字符 DOWN/UP 零泄漏", () =>
+                new Rig("pass-default", locked: true)
+                    .Type('u', B).Type('n', B).Type('l', B)
+                    .Type('o', B).Type('c', B)
+                    .Type('k', T)
+                    .AssertLocked(false)),
+
+            Case("S1-2 未锁定时输入 unlock 全部放行且绝不误锁", () =>
+                new Rig("pass-unlocked", locked: false)
+                    .Type('u', P).Type('n', P).Type('l', P)
+                    .Type('o', P).Type('c', P).Type('k', P)
+                    .AssertLocked(false)),
+
+            Case("S1-3 口令间隔超过 1500ms 自动重置，续打剩余字符不解锁", () =>
+                new Rig("pass-timeout", locked: true)
+                    .Down(U, B).Up(U, B, dt: 10)
+                    .Down(N, B).Up(N, B, dt: 10)
+                    .Down(L, B, dt: 1600).Up(L, B, dt: 10)
+                    .Down(O, B).Down(C, B).Down(K, B)
+                    .AssertLocked(true)),
+
+            Case("S1-4 按住口令键的硬件自动重复不推进 KMP，之后仍能完整解锁", () =>
+                new Rig("pass-repeat", locked: true)
+                    .Down(U, B).Up(U, B)
+                    .Down(N, B).Repeat(N, 8, B).Up(N, B)
+                    .Down(L, B).Up(L, B)
+                    .Down(O, B).Up(O, B)
+                    .Down(C, B).Up(C, B)
+                    .Down(K, T).Up(K, B)
+                    .AssertLocked(false)),
+
+            Case("S1-5 前缀重叠 uunlock：第二个 u 不浪费，保持进度 1", () =>
+                new Rig("pass-overlap-u", locked: true)
+                    .Type('u', B).Type('u', B).Type('n', B).Type('l', B)
+                    .Type('o', B).Type('c', B).Type('k', T)
+                    .AssertLocked(false)),
+
+            Case("S1-6 自定义 aabb 输入 aaabb：KMP 前缀回退精确保持进度", () =>
+                new Rig("pass-overlap-ab", locked: true).Passphrase("aabb")
+                    .Type('a', B).Type('a', B).Type('a', B)
+                    .Type('b', B).Type('b', T)
+                    .AssertLocked(false)),
+
+            Case("S1-7 错误字符打断后立即重输 unxunlock 成功解锁", () =>
+                new Rig("pass-resume", locked: true)
+                    .Type('u', B).Type('n', B).Type('x', B)
+                    .Type('u', B).Type('n', B).Type('l', B)
+                    .Type('o', B).Type('c', B).Type('k', T)
+                    .AssertLocked(false)),
+
+            Case("S1-8 自定义数字口令热更新：主键盘 + 小键盘数字等价映射", () =>
+                new Rig("pass-custom-digit", locked: true).Passphrase("12ab")
+                    .Down(0x31, B).Up(0x31, B)
+                    .Down(NUM2, B).Up(NUM2, B)
+                    .Type('a', B).Type('b', T)
+                    .AssertLocked(false)),
+
+            Case("S1-9 自定义数字口令可只用小键盘输入 1234", () =>
+                new Rig("pass-numpad", locked: true).Passphrase("1234")
+                    .Down(NUM1, B).Up(NUM1, B)
+                    .Down(NUM2, B).Up(NUM2, B)
+                    .Down(0x63, B).Up(0x63, B)
+                    .Down(0x64, T).Up(0x64, B)
+                    .AssertLocked(false)),
+
+            Case("S1-10 49.7 天时间戳回绕后口令间隔仍按 1500ms 正确判定", () =>
+                new Rig("pass-wrap-ok", locked: true, start: uint.MaxValue - 50)
+                    .Down(U, B, dt: 20).Up(U, B, dt: 10)
+                    .Down(N, B, dt: 20).Up(N, B, dt: 10)
+                    .Down(L, B, dt: 1030).Up(L, B, dt: 10)
+                    .Down(O, B, dt: 1030).Up(O, B, dt: 10)
+                    .Down(C, B, dt: 1030).Up(C, B, dt: 10)
+                    .Down(K, T, dt: 1030)
+                    .AssertLocked(false)),
+
+            Case("S1-11 时间戳回绕跨越 1500ms 超时后进度归零", () =>
+                new Rig("pass-wrap-timeout", locked: true, start: uint.MaxValue - 50)
+                    .Down(U, B, dt: 20).Up(U, B, dt: 10)
+                    .Down(N, B, dt: 1600).Up(N, B, dt: 10)
+                    .Down(L, B).Down(O, B).Down(C, B).Down(K, B)
+                    .AssertLocked(true)),
+
+            Case("S1-12 VK_F24 自检探针穿插在口令中，不打断进度且被吞掉", () =>
+                new Rig("pass-f24", locked: true)
+                    .Type('u', B).Type('n', B).Type('l', B)
+                    .Down(F24, B).Up(F24, B)
+                    .Type('o', B).Type('c', B).Type('k', T)
+                    .AssertLocked(false)),
+
+            Case("S1-13 非口令字符（Enter）不打断已输入的口令前缀", () =>
+                new Rig("pass-enter", locked: true)
+                    .Type('u', B).Type('n', B).Type('l', B)
+                    .Down(0x0D, B).Up(0x0D, B)
+                    .Type('o', B).Type('c', B).Type('k', T)
+                    .AssertLocked(false)),
+
+            Case("S1-14 解锁完成后口令进度清零，单独输入 lock 不会再次解锁", () =>
+            {
+                var r = new Rig("pass-cleared", locked: true)
+                    .Type('u', B).Type('n', B).Type('l', B)
+                    .Type('o', B).Type('c', B).Type('k', T)
+                    .AssertLocked(false);
+                r.Locked = true;
+                r.Type('l', B).Type('o', B).Type('c', B).Type('k', B).AssertLocked(true);
+            }),
+
+            Case("S1-15 放行键盘（外接）上输入完整口令不会解锁内置锁", () =>
+                new Rig("pass-wrong-device", locked: true)
+                    .Configure(LockPolicy.RawKeyboardKind.External, LockPolicy.LockScope.BuiltInOnly)
+                    .Type('u', P).Type('n', P).Type('l', P)
+                    .Type('o', P).Type('c', P).Type('k', P)
+                    .AssertLocked(true)),
+
+            Case("S1-16 双层范围分流：仅锁内置/全锁/仅锁外接对同类按键判定正确", () =>
+            {
+                new Rig("scope-builtin", locked: true)
+                    .Configure(LockPolicy.RawKeyboardKind.BuiltIn, LockPolicy.LockScope.BuiltInOnly)
+                    .Down(A, B).Up(A, B);
+                new Rig("scope-builtin-pass-ext", locked: true)
+                    .Configure(LockPolicy.RawKeyboardKind.External, LockPolicy.LockScope.BuiltInOnly)
+                    .Down(A, P).Up(A, P);
+                new Rig("scope-all", locked: true)
+                    .Configure(LockPolicy.RawKeyboardKind.External, LockPolicy.LockScope.AllKeyboards)
+                    .Down(A, B).Up(A, B);
+                new Rig("scope-ext-only", locked: true)
+                    .Configure(LockPolicy.RawKeyboardKind.BuiltIn, LockPolicy.LockScope.ExternalOnly)
+                    .Down(A, P).Up(A, P);
+                new Rig("scope-ext-only-block", locked: true)
+                    .Configure(LockPolicy.RawKeyboardKind.External, LockPolicy.LockScope.ExternalOnly)
+                    .Down(A, B).Up(A, B);
+            }),
         };
 
         foreach (var t in tests)

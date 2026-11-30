@@ -32,8 +32,8 @@
 | 阶段 | 状态 | 核心交付物 | 实测通过情况（编译 / 测试 / 审查） | Git Commit |
 | :--- | :--- | :--- | :--- | :--- |
 | **Phase 0** | `[ ] 待开始` | 插件与 Skill 安装确认 | — | — |
-| **Config** | `[x] 完成` | `src\AppSettings.cs` + `src\LockPolicy.cs` + `tests\AppSettingsTests.cs` | 12/12 测试通过；便携优先/原子写入/损坏回退全部实测；两套构建 0 警告 | `7baa4c3` |
-| **Sprint 1** | `[ ] 待开始` | `VK_F24` 自检 + 可配置盲打口令解锁 | — | — |
+| **Config** | `[x] 完成` | `src\AppSettings.cs` + `src\LockPolicy.cs` + `tests\AppSettingsTests.cs` | 12/12 测试通过；便携优先/原子写入/损坏回退全部实测；两套构建 0 警告 | `6752793` |
+| **Sprint 1** | `[x] 完成` | `VK_F24` 自检 + 可配置盲打口令解锁 | KeyFilter 40/40（24 基线 + 16 新增）、ProbeWatchdog 10/10（含 x64 INPUT=40 布局）；两套构建 0 警告；端到端 SendInput 心跳留待 Sprint 6 集成压测复核 | `待记录` |
 | **Sprint 2** | `[ ] 待开始` | `RawDeviceManager.cs` + `WM_INPUT` 混合分流 + 4 种模式 | — | — |
 | **Sprint 3** | `[ ] 待开始` | `AluOsdForm.cs` + `AluOsdPainter.cs`（自动收起 / 常驻双模式） | — | — |
 | **Sprint 4** | `[ ] 待开始` | 早年苹果拟物 CNC 铝合金 UI 重构 + 视觉多轮精修 | — | — |

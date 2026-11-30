@@ -20,6 +20,12 @@ $settingsOut = Join-Path $env:TEMP 'KeyboardLock.AppSettingsTests.exe'
     "$root\src\AppSettings.cs" "$root\src\LockPolicy.cs" "$root\tests\AppSettingsTests.cs"
 if ($LASTEXITCODE -ne 0) { throw "csc (AppSettingsTests) failed with exit code $LASTEXITCODE" }
 
+$heartbeatOut = Join-Path $env:TEMP 'KeyboardLock.ProbeWatchdogTests.exe'
+& $csc /nologo /target:exe /codepage:65001 /warn:4 /warnaserror+ "/out:$heartbeatOut" `
+    "$root\src\ProbeWatchdog.cs" "$root\src\KeyboardHook.cs" "$root\src\KeyFilter.cs" "$root\src\LockPolicy.cs" `
+    "$root\tests\ProbeWatchdogTests.cs"
+if ($LASTEXITCODE -ne 0) { throw "csc (ProbeWatchdogTests) failed with exit code $LASTEXITCODE" }
+
 $aluSources = @(
     "$root\src\AluPanelRenderer.cs"
     "$root\tests\AluRenderTests.cs"
@@ -34,20 +40,25 @@ $renderOut = Join-Path $env:TEMP 'KeyboardLock.AluRenderTests.exe'
 if ($LASTEXITCODE -ne 0) { throw "csc (AluRenderTests) failed with exit code $LASTEXITCODE" }
 
 try {
-    Write-Host "[1/3] KeyFilter state-machine tests"
+    Write-Host "[1/4] KeyFilter state-machine tests"
     & $filterOut
     if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
 
     Write-Host ""
-    Write-Host "[2/3] AppSettings portable-config tests"
+    Write-Host "[2/4] AppSettings portable-config tests"
     & $settingsOut
     if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
 
     Write-Host ""
-    Write-Host "[3/3] AluPanelRenderer off-screen rendering tests"
+    Write-Host "[3/4] ProbeWatchdog heartbeat tests"
+    & $heartbeatOut
+    if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+
+    Write-Host ""
+    Write-Host "[4/4] AluPanelRenderer off-screen rendering tests"
     & $renderOut
     exit $LASTEXITCODE
 }
 finally {
-    Remove-Item $filterOut, $settingsOut, $renderOut -ErrorAction SilentlyContinue
+    Remove-Item $filterOut, $settingsOut, $heartbeatOut, $renderOut -ErrorAction SilentlyContinue
 }
