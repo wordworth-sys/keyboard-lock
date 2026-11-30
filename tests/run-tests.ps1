@@ -47,6 +47,34 @@ $hookOut = Join-Path $env:TEMP 'KeyboardLock.HookIntegrationTests.exe'
     "$root\src\LockPolicy.cs" "$root\src\RawDeviceManager.cs" "$root\tests\HookIntegrationTests.cs"
 if ($LASTEXITCODE -ne 0) { throw "csc (HookIntegrationTests) failed with exit code $LASTEXITCODE" }
 
+$perfSources = @(
+    "$root\src\LockPolicy.cs"
+    "$root\src\AluPanelRenderer.cs"
+    "$root\tests\PerfBenchTests.cs"
+)
+$perfSources += @(Get-ChildItem -Path (Join-Path $root 'src\alu') -Filter '*.cs' -File |
+    Sort-Object Name | ForEach-Object { $_.FullName })
+
+$leakSources = @(
+    "$root\src\LockPolicy.cs"
+    "$root\src\AluPanelRenderer.cs"
+    "$root\tests\ResourceLeakTests.cs"
+)
+$leakSources += @(Get-ChildItem -Path (Join-Path $root 'src\alu') -Filter '*.cs' -File |
+    Sort-Object Name | ForEach-Object { $_.FullName })
+
+$leakOut = Join-Path $env:TEMP 'KeyboardLock.ResourceLeakTests.exe'
+& $csc /nologo /target:exe /codepage:65001 /warn:4 /warnaserror+ "/out:$leakOut" `
+    /r:System.dll /r:System.Drawing.dll /r:System.Windows.Forms.dll `
+    $leakSources
+if ($LASTEXITCODE -ne 0) { throw "csc (ResourceLeakTests) failed with exit code $LASTEXITCODE" }
+
+$perfOut = Join-Path $env:TEMP 'KeyboardLock.PerfBenchTests.exe'
+& $csc /nologo /target:exe /codepage:65001 /warn:4 /warnaserror+ "/out:$perfOut" `
+    /r:System.dll /r:System.Drawing.dll /r:System.Windows.Forms.dll `
+    $perfSources
+if ($LASTEXITCODE -ne 0) { throw "csc (PerfBenchTests) failed with exit code $LASTEXITCODE" }
+
 $renderOut = Join-Path $env:TEMP 'KeyboardLock.AluRenderTests.exe'
 & $csc /nologo /target:exe /codepage:65001 /warn:4 /warnaserror+ "/out:$renderOut" `
     /r:System.dll /r:System.Drawing.dll /r:System.Windows.Forms.dll `
@@ -61,35 +89,45 @@ if ($ExportPng -ne '') {
 }
 
 try {
-    Write-Host "[1/6] KeyFilter state-machine tests"
+    Write-Host "[1/8] KeyFilter state-machine tests"
     & $filterOut
     if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
 
     Write-Host ""
-    Write-Host "[2/6] AppSettings portable-config tests"
+    Write-Host "[2/8] AppSettings portable-config tests"
     & $settingsOut
     if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
 
     Write-Host ""
-    Write-Host "[3/6] ProbeWatchdog heartbeat tests"
+    Write-Host "[3/8] ProbeWatchdog heartbeat tests"
     & $heartbeatOut
     if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
 
     Write-Host ""
-    Write-Host "[4/6] RawDeviceManager classification tests"
+    Write-Host "[4/8] RawDeviceManager classification tests"
     & $deviceOut
     if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
 
     Write-Host ""
-    Write-Host "[5/6] Hook lifecycle + VK_F24 loopback integration"
+    Write-Host "[5/8] Hook lifecycle + VK_F24 loopback integration"
     & $hookOut
     if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
 
     Write-Host ""
-    Write-Host "[6/6] AluPanelRenderer off-screen rendering tests"
+    Write-Host "[6/8] AluPanelRenderer off-screen rendering tests"
     & $renderOut
+    if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+
+    Write-Host ""
+    Write-Host "[7/8] 120fps performance benchmarks"
+    & $perfOut
+    if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+
+    Write-Host ""
+    Write-Host "[8/8] GDI/USER resource leak regression"
+    & $leakOut
     exit $LASTEXITCODE
 }
 finally {
-    Remove-Item $filterOut, $settingsOut, $heartbeatOut, $deviceOut, $hookOut, $renderOut -ErrorAction SilentlyContinue
+    Remove-Item $filterOut, $settingsOut, $heartbeatOut, $deviceOut, $hookOut, $perfOut, $leakOut, $renderOut -ErrorAction SilentlyContinue
 }

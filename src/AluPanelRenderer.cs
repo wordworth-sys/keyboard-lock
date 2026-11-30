@@ -20,6 +20,11 @@ namespace KeyboardLock.Alu
         private AluFonts fonts;
         private Size cachedSize = Size.Empty;
         private Bitmap staticCache;
+        private Bitmap thumbNormalCache;
+        private Bitmap thumbDraggingCache;
+        private Bitmap keyNormalCache;
+        private Bitmap keyLockedCache;
+        private float visualCacheScale = -1f;
         private bool disposed;
 
         /// <summary>面板当前状态（未锁定 / 已锁定 / 钩子不可用）。</summary>
@@ -71,13 +76,13 @@ namespace KeyboardLock.Alu
         /// <summary>主操作键区块（含投影外扩）的失效矩形。</summary>
         public Rectangle MainButtonBounds
         {
-            get { return Rectangle.Ceiling(Inflate(Metrics.MainSlot, 7f * Metrics.Scale)); }
+            get { return Rectangle.Ceiling(Inflate(Metrics.MainSlot, 12f * Metrics.Scale)); }
         }
 
-        /// <summary>滑块槽（含滑块投影）的失效矩形。</summary>
+        /// <summary>滑块槽（含 10dp 投影边距）的失效矩形。</summary>
         public Rectangle SliderBounds
         {
-            get { return Rectangle.Ceiling(Inflate(Metrics.SliderBay, 7f * Metrics.Scale)); }
+            get { return Rectangle.Ceiling(Inflate(Metrics.SliderBay, 12f * Metrics.Scale)); }
         }
 
         /// <summary>状态窗（含 LED 光晕）的失效矩形。</summary>
@@ -110,19 +115,32 @@ namespace KeyboardLock.Alu
                     g.DrawImageUnscaled(staticCache, 0, 0);
 
                 if (c.IntersectsWith(m.SliderBoundsDirty()))
-                    AluSliderBayPainter.DrawThumb(g, m, fonts, SliderPosition, DraggingSlider);
+                {
+                    EnsureVisualCaches();
+                    AluSliderBayPainter.DrawThumbBitmap(g,
+                        DraggingSlider ? thumbDraggingCache : thumbNormalCache,
+                        m, SliderPosition);
+                }
 
                 if (c.IntersectsWith(m.StatusWindow))
                     AluStatusPainter.DrawContent(g, m, fonts, State, Scope, LedBreath);
 
                 if (c.IntersectsWith(MainButtonBounds))
-                    AluMainButtonPainter.DrawKey(g, m, fonts, State, HoverMain, PressMain);
+                {
+                    EnsureVisualCaches();
+                    AluMainButtonPainter.DrawCachedKey(g, m, fonts, State,
+                        HoverMain, PressMain, keyNormalCache, keyLockedCache);
+                }
 
                 if (c.IntersectsWith(m.WindowTitle))
                     AluTitleBarPainter.DrawTitle(g, m, fonts, State);
 
-                if (c.IntersectsWith(WindowControlsBounds))
-                    AluTitleBarPainter.DrawWindowKeys(g, m, HoverMinimize, HoverClose);
+                // 窗口键正常态已经预渲染进静态缓存；只有悬停动画期间才需要重画。
+                if (HoverMinimize > 0.002f || HoverClose > 0.002f)
+                {
+                    if (c.IntersectsWith(WindowControlsBounds))
+                        AluTitleBarPainter.DrawWindowKeys(g, m, HoverMinimize, HoverClose);
+                }
             }
             finally
             {
@@ -166,6 +184,7 @@ namespace KeyboardLock.Alu
         /// <summary>释放静态底图（窗口隐藏入托盘时调用，交还大块位图内存）。</summary>
         public void ReleaseStaticCache()
         {
+            // 只释放大块静态底图；滑块/主键预渲染位图很小（约 0.6MB），保留下来让托盘唤回只需重建底图。
             if (staticCache != null)
             {
                 staticCache.Dispose();
@@ -180,6 +199,7 @@ namespace KeyboardLock.Alu
             disposed = true;
 
             ReleaseStaticCache();
+            DisposeVisualCaches();
             if (fonts != null)
             {
                 fonts.Dispose();
@@ -201,6 +221,7 @@ namespace KeyboardLock.Alu
                 }
 
                 ReleaseStaticCache();
+                DisposeVisualCaches();
             }
 
             if (fonts == null)
@@ -208,6 +229,50 @@ namespace KeyboardLock.Alu
 
             if (staticCache == null)
                 BuildStaticCache(size);
+
+            EnsureVisualCaches();
+        }
+
+        /// <summary>滑块与主键的预渲染位图只在 DPI / 尺寸变化时重建一次。</summary>
+        private void EnsureVisualCaches()
+        {
+            if (visualCacheScale == metrics.Scale
+                && thumbNormalCache != null
+                && keyNormalCache != null)
+                return;
+
+            DisposeVisualCaches();
+            visualCacheScale = metrics.Scale;
+
+            thumbNormalCache = AluSliderBayPainter.RenderThumbBitmap(metrics, fonts, false);
+            thumbDraggingCache = AluSliderBayPainter.RenderThumbBitmap(metrics, fonts, true);
+            keyNormalCache = AluMainButtonPainter.RenderKeyBitmap(metrics, false);
+            keyLockedCache = AluMainButtonPainter.RenderKeyBitmap(metrics, true);
+        }
+
+        private void DisposeVisualCaches()
+        {
+            if (thumbNormalCache != null)
+            {
+                thumbNormalCache.Dispose();
+                thumbNormalCache = null;
+            }
+            if (thumbDraggingCache != null)
+            {
+                thumbDraggingCache.Dispose();
+                thumbDraggingCache = null;
+            }
+            if (keyNormalCache != null)
+            {
+                keyNormalCache.Dispose();
+                keyNormalCache = null;
+            }
+            if (keyLockedCache != null)
+            {
+                keyLockedCache.Dispose();
+                keyLockedCache = null;
+            }
+            visualCacheScale = -1f;
         }
 
         private void BuildStaticCache(Size size)
@@ -223,13 +288,32 @@ namespace KeyboardLock.Alu
                     g.TextRenderingHint = System.Drawing.Text.TextRenderingHint.AntiAliasGridFit;
                     g.Clear(Color.Transparent);
 
-                    AluChassisPainter.DrawStatic(g, metrics);
+                    // 机身单独画在一张临时图层上：释放 Graphics 后再 LockBits 叠加拉丝纹，
+                    // 避免 GDI+ 画布与 LockBits 同时持有同一块像素导致原生状态损坏。
+                    using (Bitmap chassisLayer = new Bitmap(size.Width, size.Height,
+                        System.Drawing.Imaging.PixelFormat.Format32bppPArgb))
+                    {
+                        using (Graphics chassisGraphics = Graphics.FromImage(chassisLayer))
+                        {
+                            chassisGraphics.SmoothingMode = SmoothingMode.AntiAlias;
+                            chassisGraphics.PixelOffsetMode = PixelOffsetMode.HighQuality;
+                            chassisGraphics.CompositingQuality = CompositingQuality.Default;
+                            chassisGraphics.TextRenderingHint = System.Drawing.Text.TextRenderingHint.AntiAliasGridFit;
+                            chassisGraphics.Clear(Color.Transparent);
+                            AluChassisPainter.DrawStatic(chassisGraphics, metrics);
+                        }
+
+                        AluSurface.ApplyBrushedGrain(chassisLayer, 0x4B4C4B, 4);
+                        g.DrawImageUnscaled(chassisLayer, 0, 0);
+                    }
+
                     AluChassisPainter.DrawRecessedModule(g, metrics);
                     AluSliderBayPainter.DrawRail(g, metrics, fonts);
                     AluStatusPainter.DrawGlass(g, metrics);
                     AluMainButtonPainter.DrawSlot(g, metrics);
                     AluFooterPainter.Draw(g, metrics, fonts);
                     AluTitleBarPainter.DrawWindowSlot(g, metrics);
+                    AluTitleBarPainter.DrawWindowKeys(g, metrics, 0f, 0f);
                 }
             }
             catch (Exception)
@@ -259,7 +343,7 @@ namespace KeyboardLock.Alu
         public static RectangleF SliderBoundsDirty(this AluMetrics m)
         {
             RectangleF r = m.SliderBay;
-            r.Inflate(7f * m.Scale, 7f * m.Scale);
+            r.Inflate(12f * m.Scale, 12f * m.Scale);
             return r;
         }
     }

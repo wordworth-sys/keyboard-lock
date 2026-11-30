@@ -11,9 +11,6 @@ namespace KeyboardLock.Alu
     internal static class AluChassisPainter
     {
         // PathGradientBrush 的外圈颜色：固定不变，避免每帧 new 一个单元素数组。
-        private static readonly Color[] TopHighlightOuterSoft = { Color.FromArgb(0, 255, 255, 255) };
-        private static readonly Color[] TopHighlightOuterCore = { Color.FromArgb(92, 255, 255, 255) };
-
         public static void DrawStatic(Graphics g, AluMetrics m)
         {
             RectangleF chassis = m.Chassis;
@@ -25,17 +22,7 @@ namespace KeyboardLock.Alu
             AluSurface.FillRoundedVerticalGradient(g, chassis, radius,
                 AluPalette.ChassisStops, AluPalette.ChassisPositions);
 
-            // 2. CNC 水平拉丝纹：固定种子纹理只生成一次，沿圆角路径贴入。
-            int width = Math.Max(1, (int)Math.Ceiling(chassis.Width));
-            int height = Math.Max(1, (int)Math.Ceiling(chassis.Height));
-            using (Bitmap grain = AluSurface.CreateBrushedGrain(width, height,
-                AluPalette.BrushedGrainLight, AluPalette.BrushedGrainDark, 0x4B4C4B))
-            {
-                if (grain != null)
-                    AluSurface.FillRoundedWithLayer(g, chassis, radius, grain);
-            }
-
-            // 3. 顶部漫反射高光（CSS: radial-gradient(125% 65% at 50% -6%, ...)）
+            // 2. 顶部漫反射高光：直接沿圆角路径做径向渐变，不再生成整幅离屏图层。
             DrawTopHighlight(g, chassis, radius);
 
             // 4. 左右边缘反光：沿圆角路径填充水平渐变。
@@ -93,28 +80,25 @@ namespace KeyboardLock.Alu
 
         private static void DrawTopHighlight(Graphics g, RectangleF chassis, float radius)
         {
-            float cx = chassis.Left + chassis.Width * 0.5f;
-            float cy = chassis.Top - chassis.Height * 0.06f;
-            float rx = chassis.Width * 1.25f;
-            float ry = chassis.Height * 0.65f;
-
-            int width = Math.Max(1, (int)Math.Ceiling(chassis.Width));
-            int height = Math.Max(1, (int)Math.Ceiling(chassis.Height));
-
-            using (Bitmap layer = new Bitmap(width, height, System.Drawing.Imaging.PixelFormat.Format32bppPArgb))
+            // 顶部漫反射柔光：只在顶部 56% 高度内线性渐隐，避免径向高光在宽面板上形成过曝白团。
+            Color[] stops =
             {
-                using (Graphics lg = Graphics.FromImage(layer))
-                {
-                    lg.SmoothingMode = SmoothingMode.AntiAlias;
-                    lg.PixelOffsetMode = PixelOffsetMode.HighQuality;
+                Color.FromArgb(62, 255, 255, 255),
+                Color.FromArgb(26, 255, 255, 255),
+                Color.FromArgb(0, 255, 255, 255),
+                Color.FromArgb(0, 255, 255, 255)
+            };
+            float[] positions = { 0f, 0.24f, 0.56f, 1f };
 
-                    AluSurface.FillRadialHighlight(lg, cx, cy, rx * 0.68f, ry * 0.68f,
-                        Color.FromArgb(92, 255, 255, 255), TopHighlightOuterSoft);
-                    AluSurface.FillRadialHighlight(lg, cx, cy, rx * 0.38f, ry * 0.38f,
-                        Color.FromArgb(242, 255, 255, 255), TopHighlightOuterCore);
-                }
-
-                AluSurface.FillRoundedWithLayer(g, chassis, radius, layer);
+            using (GraphicsPath path = AluSurface.RoundedPath(chassis, radius))
+            using (LinearGradientBrush brush = new LinearGradientBrush(chassis,
+                stops[0], stops[stops.Length - 1], LinearGradientMode.Vertical))
+            {
+                ColorBlend blend = new ColorBlend(stops.Length);
+                blend.Colors = stops;
+                blend.Positions = positions;
+                brush.InterpolationColors = blend;
+                g.FillPath(brush, path);
             }
         }
 

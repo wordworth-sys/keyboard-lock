@@ -38,6 +38,12 @@ public class KeyboardLockForm : Form
     [DllImport("user32.dll")]
     private static extern uint GetDpiForSystem();
 
+    [DllImport("kernel32.dll")]
+    private static extern IntPtr GetCurrentProcess();
+
+    [DllImport("kernel32.dll")]
+    private static extern bool SetProcessWorkingSetSize(IntPtr hProcess, IntPtr minSize, IntPtr maxSize);
+
     [DllImport("dwmapi.dll")]
     private static extern int DwmSetWindowAttribute(IntPtr hwnd, int attr, ref int value, int size);
 
@@ -63,6 +69,7 @@ public class KeyboardLockForm : Form
     private Font menuFontBold;
     private int deviceRefreshPending;
     private System.Windows.Forms.Timer hookWatchTimer;
+    private System.Windows.Forms.Timer trimTimer;
     private int retryCountdown;
 
     /// <param name="silent">
@@ -110,7 +117,7 @@ public class KeyboardLockForm : Form
         panelView.Dock = DockStyle.Fill;
         panelView.ToggleRequested += delegate { ToggleLock(); };
         panelView.MinimizeRequested += delegate { WindowState = FormWindowState.Minimized; };
-        panelView.CloseToTrayRequested += delegate { Hide(); };
+        panelView.CloseToTrayRequested += delegate { HideToTray(); };
         panelView.DragRequested += delegate { StartWindowDrag(); };
         Controls.Add(panelView);
 
@@ -119,6 +126,33 @@ public class KeyboardLockForm : Form
         hookWatchTimer.Interval = 2000;
         hookWatchTimer.Tick += OnHookWatchTick;
         hookWatchTimer.Start();
+
+        // 藏入托盘 500ms 后温和交还闲置物理内存页；面板静态缓存已由 AluPanelView 释放。
+        trimTimer = new System.Windows.Forms.Timer();
+        trimTimer.Interval = 500;
+        trimTimer.Tick += OnTrimTick;
+    }
+
+    private void HideToTray()
+    {
+        Hide();
+        if (trimTimer != null)
+        {
+            trimTimer.Stop();
+            trimTimer.Start();
+        }
+    }
+
+    private void OnTrimTick(object sender, EventArgs e)
+    {
+        trimTimer.Stop();
+        try
+        {
+            SetProcessWorkingSetSize(GetCurrentProcess(), new IntPtr(-1), new IntPtr(-1));
+        }
+        catch (Exception)
+        {
+        }
     }
 
     /// <summary>用系统原生移动循环拖动窗口（按住 ESC 可取消）。</summary>
@@ -752,15 +786,16 @@ public class KeyboardLockForm : Form
 
     protected override void OnFormClosing(FormClosingEventArgs e)
     {
+        // 只有系统关机/应用主动退出才真正结束进程；任务管理器式关闭也按"收进托盘"处理，
+        // 保证关闭窗口不会意外丢掉全局钩子与锁定能力。
         bool systemShutdown =
             e.CloseReason == CloseReason.WindowsShutDown ||
-            e.CloseReason == CloseReason.TaskManagerClosing ||
             e.CloseReason == CloseReason.ApplicationExitCall;
 
         if (!reallyExit && !systemShutdown)
         {
             e.Cancel = true;
-            Hide();
+            HideToTray();
             return;
         }
 
@@ -771,6 +806,13 @@ public class KeyboardLockForm : Form
             hookWatchTimer.Tick -= OnHookWatchTick;
             hookWatchTimer.Dispose();
             hookWatchTimer = null;
+        }
+        if (trimTimer != null)
+        {
+            trimTimer.Stop();
+            trimTimer.Tick -= OnTrimTick;
+            trimTimer.Dispose();
+            trimTimer = null;
         }
 
         KeyboardHook.HotkeyToggled -= OnHotkeyToggled;

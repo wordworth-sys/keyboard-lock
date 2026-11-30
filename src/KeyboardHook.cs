@@ -923,12 +923,12 @@ internal static class KeyboardHook
             if (written != size)
                 return;
 
-            RAWINPUTHEADER header = (RAWINPUTHEADER)Marshal.PtrToStructure(buffer, typeof(RAWINPUTHEADER));
+            RAWINPUTHEADER header = Marshal.PtrToStructure<RAWINPUTHEADER>(buffer);
             if (header.dwType != 1) // RIM_TYPEKEYBOARD
                 return;
 
             IntPtr keyboardPointer = new IntPtr(buffer.ToInt64() + headerSize);
-            RAWKEYBOARD keyboard = (RAWKEYBOARD)Marshal.PtrToStructure(keyboardPointer, typeof(RAWKEYBOARD));
+            RAWKEYBOARD keyboard = Marshal.PtrToStructure<RAWKEYBOARD>(keyboardPointer);
 
             bool isUp = (keyboard.Flags & RI_KEY_BREAK) != 0;
             int scan = keyboard.MakeCode & 0xFF;

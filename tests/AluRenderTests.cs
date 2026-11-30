@@ -41,7 +41,15 @@ internal static class AluRenderTests
         foreach (var t in tests)
         {
             int before = failures;
-            t.Value();
+            try
+            {
+                t.Value();
+            }
+            catch (Exception ex)
+            {
+                failures++;
+                Console.WriteLine("  FAIL: " + ex.GetType().Name + ": " + ex.Message);
+            }
             Console.WriteLine((failures == before ? "  ok   " : "  FAIL ") + t.Key);
         }
 
@@ -192,16 +200,16 @@ internal static class AluRenderTests
     {
         using (Bitmap bmp = RenderPanel(new Size(400, 264), AluPanelState.Locked))
         {
-            CheckCornerIsBackground(bmp, 20, 148, 16, 144, "MainSlot top-left");
-            CheckCornerIsBackground(bmp, 334, 9, 330, 5, "WinSlot top-left");
-            CheckCornerIsBackground(bmp, 24, 56, 21, 58, "SliderBay top-left");
-            CheckCornerIsBackground(bmp, 20, 218, 16, 214, "Footer well top-left");
+            CheckCornerIsBackground(bmp, 20, 148, 16, 148, "MainSlot top-left");
+            CheckCornerIsBackground(bmp, 334, 9, 330, 9, "WinSlot top-left");
+            CheckCornerIsBackground(bmp, 24, 56, 21, 56, "SliderBay top-left");
+            CheckCornerIsBackground(bmp, 20, 218, 16, 218, "Footer well top-left");
         }
 
         using (Bitmap bmp = RenderPanel(new Size(600, 396), AluPanelState.Locked))
         {
-            CheckCornerIsBackground(bmp, 30, 222, 24, 216, "MainSlot top-left @150%");
-            CheckCornerIsBackground(bmp, 501, 14, 495, 8, "WinSlot top-left @150%");
+            CheckCornerIsBackground(bmp, 30, 222, 24, 222, "MainSlot top-left @150%");
+            CheckCornerIsBackground(bmp, 501, 14, 495, 14, "WinSlot top-left @150%");
         }
     }
 

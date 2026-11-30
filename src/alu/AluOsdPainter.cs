@@ -15,6 +15,9 @@ namespace KeyboardLock.Alu
 
         public AluOsdModel()
         {
+            Locked = false;
+            HookAvailable = true;
+            HoverButton = false;
             LedBreath = 0f;
         }
     }

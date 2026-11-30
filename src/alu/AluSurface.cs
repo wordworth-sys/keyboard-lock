@@ -198,16 +198,72 @@ namespace KeyboardLock.Alu
                 FillRounded(g, r, radius, brush);
         }
 
-        /// <summary>把一张与 rect 等大的离屏图层沿圆角路径贴入（TextureBrush 走亚像素光栅化，圆角丝滑）。</summary>
-        public static void FillRoundedWithLayer(Graphics g, RectangleF r, float radius, Bitmap layer)
+        /// <summary>
+        /// 就地叠加 CNC 水平拉丝微纹理（直接在静态缓存位图上做 32bpp 像素调制）。
+        /// 只在静态缓存重建时执行一次；比额外生成整幅纹理图层再 TextureBrush 填充快一个数量级。
+        /// 只调制已有像素（Alpha &gt; 0），透明圆角外区域保持不变；强度按百分比给出（例如 3 = ±3%）。
+        /// </summary>
+        public static void ApplyBrushedGrain(Bitmap bitmap, int seed, int strengthPercent)
         {
-            if (layer == null || r.Width <= 0f || r.Height <= 0f)
+            if (bitmap == null || strengthPercent <= 0)
                 return;
 
-            using (TextureBrush brush = new TextureBrush(layer, WrapMode.Clamp))
+            int width = bitmap.Width;
+            int height = bitmap.Height;
+            if (width <= 0 || height <= 0)
+                return;
+
+            BitmapData data = bitmap.LockBits(new Rectangle(0, 0, width, height),
+                ImageLockMode.ReadWrite, PixelFormat.Format32bppPArgb);
+            try
             {
-                brush.TranslateTransform(r.Left, r.Top);
-                FillRounded(g, r, radius, brush);
+                int stride = data.Stride;
+                byte[] buffer = new byte[stride * height];
+                Marshal.Copy(data.Scan0, buffer, 0, buffer.Length);
+
+                uint state = unchecked((uint)seed);
+                for (int y = 0; y < height; y++)
+                {
+                    state = unchecked(state * 1664525u + 1013904223u);
+                    int delta = (int)((state >> 16) % 7u) - 3; // -3..+3
+                    int offset = y * stride;
+
+                    for (int x = 0; x < width; x++)
+                    {
+                        int index = offset + x * 4;
+                        int alpha = buffer[index + 3];
+                        if (alpha == 0)
+                            continue;
+
+                        state = unchecked(state * 1664525u + 1013904223u);
+                        int jitter = (int)((state >> 20) % 3u) - 1;
+                        int value = delta + jitter;
+                        if (value == 0)
+                            continue;
+
+                        int factor = 100 + value * strengthPercent / 3;
+                        int blue = buffer[index] * factor / 100;
+                        int green = buffer[index + 1] * factor / 100;
+                        int red = buffer[index + 2] * factor / 100;
+                        if (blue > 255) blue = 255;
+                        if (green > 255) green = 255;
+                        if (red > 255) red = 255;
+                        // 预乘 Alpha：任一颜色通道都不能超过 Alpha。
+                        if (blue > alpha) blue = alpha;
+                        if (green > alpha) green = alpha;
+                        if (red > alpha) red = alpha;
+
+                        buffer[index] = (byte)blue;
+                        buffer[index + 1] = (byte)green;
+                        buffer[index + 2] = (byte)red;
+                    }
+                }
+
+                Marshal.Copy(buffer, 0, data.Scan0, buffer.Length);
+            }
+            finally
+            {
+                bitmap.UnlockBits(data);
             }
         }
 
@@ -454,73 +510,6 @@ namespace KeyboardLock.Alu
             int green = (int)Math.Round(a.G + (b.G - a.G) * t);
             int blue = (int)Math.Round(a.B + (b.B - a.B) * t);
             return Color.FromArgb(alpha, red, green, blue);
-        }
-
-        /// <summary>
-        /// 生成程序化 CNC 水平拉丝纹图层（白色/暗色极低 Alpha 的横向扫描线）。
-        /// 只在静态缓存重建时调用一次；固定种子 LCG 保证每次 DPI 重建纹理一致，不抖动。
-        /// </summary>
-        public static Bitmap CreateBrushedGrain(int width, int height, Color light, Color dark, int seed)
-        {
-            if (width <= 0 || height <= 0)
-                return null;
-
-            Bitmap bitmap = new Bitmap(width, height, PixelFormat.Format32bppPArgb);
-            BitmapData data = bitmap.LockBits(new Rectangle(0, 0, width, height),
-                ImageLockMode.WriteOnly, PixelFormat.Format32bppPArgb);
-            try
-            {
-                int stride = data.Stride;
-                byte[] buffer = new byte[stride * height];
-                uint state = unchecked((uint)seed);
-
-                int lightAlpha = light.A;
-                int darkAlpha = dark.A;
-
-                for (int y = 0; y < height; y++)
-                {
-                    // 每条扫描线一个亮度偏移：-3..+3 对应约 2~3% 亮度波动。
-                    state = unchecked(state * 1664525u + 1013904223u);
-                    int delta = (int)((state >> 16) % 7u) - 3;
-                    int offset = y * stride;
-
-                    for (int x = 0; x < width; x++)
-                    {
-                        state = unchecked(state * 1664525u + 1013904223u);
-                        int jitter = (int)((state >> 20) % 3u) - 1;
-                        int value = delta + jitter;
-
-                        int alpha;
-                        int colorValue;
-                        if (value >= 0)
-                        {
-                            alpha = Math.Min(lightAlpha, value * lightAlpha / 3);
-                            colorValue = 255;
-                        }
-                        else
-                        {
-                            alpha = Math.Min(darkAlpha, -value * darkAlpha / 3);
-                            colorValue = 0;
-                        }
-
-                        int index = offset + x * 4;
-                        // Format32bppPArgb：预乘后 B/G/R 与 Alpha 相同（白或黑）。
-                        byte premultiplied = colorValue == 0 ? (byte)0 : (byte)alpha;
-                        buffer[index] = premultiplied;
-                        buffer[index + 1] = premultiplied;
-                        buffer[index + 2] = premultiplied;
-                        buffer[index + 3] = (byte)alpha;
-                    }
-                }
-
-                Marshal.Copy(buffer, 0, data.Scan0, buffer.Length);
-            }
-            finally
-            {
-                bitmap.UnlockBits(data);
-            }
-
-            return bitmap;
         }
     }
 }
