@@ -39,7 +39,7 @@
 | **Sprint 4** | `[x] 完成` | 早年苹果拟物 CNC 铝合金 UI 重构 + 视觉多轮精修 | 渲染测试 13/13（含 OSD/DPI）；`--export-png` 导出 20 张全状态图；4 轮看图修复 CJK 度量、LED 灯座、键帽贴纸感、滑块投影与 LOCK 组居中 | `8876a75` |
 | **Sprint 5** | `[x] 完成` | `AluAnimator.cs` 120fps 引擎 + 静态缓存 + 托盘低内存审计 | 面板 p95 2.18ms / OSD p95 1.58ms（600×396 / 444×102）；静态缓存重建 19.46ms；隐藏后 WS 0.57~0.95MB、待机 CPU 0%；480 次渲染循环 GDI 18→18、USER 14→14 | `7d89981` |
 | **Sprint 6** | `[x] 完成` | 暴力混沌测试 + 7 天等效压测（2 轮全绿）+ `v3.0.0` 收口 | 100 万按键 44.8/43.2ns、0 残留；7 天等效 2 轮全绿：GDI/USER 0 增长、heap 0.03%/-0.01%、private -0.09%/-0.53%、p95 1.089/1.098ms；dist v3.0.0.0 | `746556e` |
-| **v3.0.1** | `[x] 完成` | 9 项独立审查缺陷定点清零 + 专项回归 + 2 轮全量压测 | 时钟偏移/回绕、OSD 刷新、RID_DEVICE_INFO、局部失效/隐藏停表/拖拽、OSD 重定位、圆角高光、注入键、任务管理器退出全部修复；50/12/12/25/16 门禁全绿（Hook 集成 9 项断言 / 无交互桌面或 UIPI 下为 `SKIPPED (headless/UIPI)`）；2 轮压测 GDI/USER 0/0、p95 1.222/1.247ms | `b3483d8` |
+| **v3.0.1** | `[x] 完成` | 9 项缺陷清零 + 方案 B 288×308 同心圆电源键重构 + 2 轮全量压测 | 50/12/12/25/19 门禁全绿（Hook 集成全绿；无交互桌面/UIPI 下明确 `SKIPPED`）+ Perf + GDI/USER；2 轮压测 GDI/USER 0/0、heap 0.03%/0.07%、p95 2.719/2.641ms；dist 333,312B / 3.0.1.0 | `0b1343a` |
 
 ---
 
@@ -79,21 +79,9 @@
 | 8 | P2 | 软件注入键被物理扫描码兜底误判为内置 | `src/KeyboardHook.cs:1003-1008`（`LLKHF_INJECTED` → Virtual） | H12：注入 DOWN/UP 均 Virtual，未注入保持 Unknown |
 | 9 | P2 | 任务管理器关闭不退进程 | `src/KeyboardLock.cs:800-803` 恢复 `TaskManagerClosing` | 代码复核；`UserClosing` 仍收托盘 |
 
-**v3.0.1 实测（最终代码）**
-- `build.ps1`、`dotnet build -c Release`：0 警告 0 错误
-- 单元/集成门禁：`50 / 12 / 12 / 25 / 16` 全绿 + Hook 集成 9 项断言（无交互桌面或 UIPI 下明确输出 `SKIPPED (headless/UIPI)`）+ 性能 + GDI/USER 泄漏全绿
-- 压测第 1 轮：1M 按键 `50.8ns/event`、0 残留；7 天帧 p95 `1.222ms`；GDI/USER `0/0`；heap `+0.03%`；private `-0.09%`；耗时 `86.1s`
-- 压测第 2 轮：1M 按键 `42.5ns/event`、0 残留；7 天帧 p95 `1.247ms`；GDI/USER `0/0`；heap `+0.03%`；private `-0.08%`；耗时 `87.7s`
-- 两轮均完成 20,160 探针 / 504 模拟失联 / 1,400 锁切换 / 100,000 帧
-- `dist/KeyboardLock.exe`：`326,656 B` / `3.0.1.0`
-
-**v3.0.1 审查收口补充修复与测试强化**
-- `AluAnimator.AnimateToAt`：目标值未变化时直接收敛短路并免启 8ms 定时器（同步修正 `AluEase` 注释）
-- `AluPanelView`：隐藏入托盘期间切换锁定态直接收敛终值不唤醒定时器；`EndSliderDrag` 先把当前拖拽位置同步到 `animator`，防止松手回弹或翻转时首帧闪回拖拽前起点
-- `KeyboardLockForm`：`OnHookWatchTick` 线程死亡清锁时同步刷新常驻 OSD；新增 `OnFormClosed` 确保静默启动在 `TaskManagerClosing` / `WindowsShutDown` 时结束消息循环
-- 测试强化：`R24` 补全 `1/5/20/41ms`；`H12` 先注入扫描码兜底冲突再测注入键；`T7` 覆盖 `Locked`/`Unlocked` 双态；`E5` 覆盖已到位不启表（`AluRenderTests` 增至 16 项）
-
----
+**v3.0.1 九项缺陷清零阶段（Plan B 前）**
+- 9 项缺陷已在 `b3483d8` 清零；随后完成方案 B 视觉重构，最终指标见下。
+- 收口补充：`AluAnimator` 目标值未变时短路免启定时器；隐藏态切换锁态直接收敛；`OnFormClosed` 保证静默模式正常退出。
 
 ### 方案 B 视觉重构（v3.0.1 追加）
 - **几何**：窗口 288×308、圆角 16dp；标题栏恒定「键盘锁」；圆盘圆心 (144,122)、外凹槽 142dp、光导环 126dp、车削圆键 114dp；药丸 `20,212,248×34`；页脚 `260` 居中 Ctrl+Alt+U。
@@ -108,9 +96,9 @@
 ### v3.0.1 + 方案 B 最终实测
 - `build.ps1` / `dotnet build -c Release`：0 警告 0 错误
 - 门禁：KeyFilter 50 / AppSettings 12 / ProbeWatchdog 12 / RawDevice 25 / Hook 4 / Render 19 全绿 + Perf + GDI/USER
-- 性能：面板 432×462 动态 p95 `3.106ms`；OSD p95 `1.911ms`；静态缓存重建 `49.94ms`
-- 压测第 1 轮：1M 按键 `43.0ns/event`；帧 p95 `2.690ms`；GDI/USER `0/0`；heap `+0.03%`；private `-0.02%`；`197.5s`
-- 压测第 2 轮：1M 按键 `49.0ns/event`；帧 p95 `2.691ms`；GDI/USER `0/0`；heap `+0.03%`；private `-0.02%`；`200.7s`
+- 性能：面板 432×462 动态 p95 `3.110ms`；OSD p95 `1.879ms`；静态缓存重建 `46.83ms`
+- 压测第 1 轮：1M 按键 `43.3ns/event`；帧 p95 `2.719ms`；GDI/USER `0/0`；heap `+0.03%`；private `+0.11%`；`199.7s`
+- 压测第 2 轮：1M 按键 `43.9ns/event`；帧 p95 `2.641ms`；GDI/USER `0/0`；heap `+0.07%`；private `+0.12%`；`187.9s`
 - 两轮均 20,160 探针 / 504 模拟失联 / 1,400 锁切换 / 100,000 帧
 - 托盘隐藏工作集（释放静态缓存 + 500ms 修剪）：`0.94 MB`（目标 `< 1.5MB`）
 - `dist/KeyboardLock.exe`：`333,312 B` / `3.0.1.0`
