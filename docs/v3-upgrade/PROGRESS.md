@@ -180,5 +180,19 @@
 - 实测：`build.ps1` 0 警告 0 错误；`dotnet build -c Release` 0 警告 0 错误；单测 **50 + 12 + 11 + 23 + Hook + 23 + Perf + Leak + 10** 全绿。
 - 视觉：OSD 展开位图 **320×68**；未锁定/已锁定药丸文字 ink 中心 147 / 146.5 px（≤0.5px 偏差）；免驱动面板「全部」绿点 + 左右 ⊘ 灰字；150% 同样清晰。
 
-### 待收口
-- 连续 2 轮 `run-stress.ps1 --all`；`README.md` 对外更新；`assets` 截图替换；`dist` 同步与 SHA256 核对。
+### 收口结果
+- 连续 2 轮 `run-stress.ps1 --all` 全绿；`README.md` 对外说明与更新日志、`assets` 截图、`dist` 同步与 SHA256 核对均已完成，证据见下。
+
+### 最终实测与收口（v3.1.0）
+
+- **代码检查点**：`4a69e5c`（双后端内核 + 诚实免驱动 UI + 胶囊对称修复 + 新增测试）。
+- **双构建**：`build.ps1` **0 警告 0 错误**；`dotnet build -c Release` **0 警告 0 错误**。
+- **单测**：KeyFilter 50 / AppSettings 12 / ProbeWatchdog 11 / RawDevice 23 / Hook 集成全绿 / Render 23 / Perf / GDI-USER Leak / Interception 10，全部通过。
+- **真机枚举（只读）**：`内置 1 · 外接 1`；`ACPI\HPQ8002\4&263f72bb&0 → BuiltIn`、`HID\{00001812-…}_Dev_VID&0232c2_PID&6621… → External`；Auto 在驱动就绪时为 `BuiltInOnly`，免驱动时强制 `AllKeyboards`。
+- **性能**：面板 432×462 动态 p95 `3.476ms`；OSD p95 `1.908ms`；静态缓存重建 `53.17ms`（均低于 4.0ms 帧门禁）。
+- **视觉验收**：展开胶囊 `320×68`（296×44 + 12dp 投影）；未锁定/已锁定药丸文字 ink 中心 `147 / 146.5 px`；四字/五字标签在 88dp 药丸内左右留白 `≥17px`；免驱动面板左右段 ⊘ + 灰字、中段绿/红点；100%/150% 与浅/深底全套导出逐张查看。
+- **最终压测第 1 轮**（独立进程，最终源码）：100 万按键 `40.0 ns/event`，残留 `0/0/0`，堆增长 `0 KB`；UI 帧 p95 `2.014ms`；7 天等效帧 p95 `1.974ms`；GDI/USER `19/14 → 19/14`（Δ`0/0`）；heap `+0.03%`；private `-0.20%`；耗时 `134.7s`。
+- **最终压测第 2 轮**（独立进程重跑）：100 万按键 `44.3 ns/event`，残留 `0/0/0`，堆增长 `0 KB`；UI 帧 p95 `1.974ms`；7 天等效帧 p95 `1.972ms`；GDI/USER `19/14 → 19/14`（Δ`0/0`）；heap `+0.64%`；private `+1.50%`；耗时 `132.3s`。
+- **产物**：`dist\KeyboardLock.exe` `349,696 B` / `3.1.0.0`；SHA256 `43988C12BF876343F03FA510456CBC82D25E0FD7318A7248B310A0D631482A1D`。
+- **文档**：`README.md` 已更新为双后端对外说明与 `v3.1.0` 更新日志，全文无内部开发代号；`assets\screenshot.png` / `screenshot-locked.png` 已替换为 100% 免驱动真实形态；临时 `tests\snapshots\` 已清理。
+- **桌面同步**：停止旧 `3.0.1.0` 进程后，将最终 exe 复制到 `E:\AgentWorkspace\_shared\tools\keyboardlock\KeyboardLock.exe`，复核文件版本与 SHA256 一致。

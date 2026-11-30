@@ -259,7 +259,7 @@ namespace KeyboardLock.Alu
         public static readonly Color ScopeDisabledBottom = Html("#B7BFC9");
         public static readonly Color ScopeTextDisabled = Html("#8A93A0");
         public static readonly Color ScopeDisabledShadow = Alpha("#FFFFFF", 0.40);
-        public static readonly Color ScopeDisabledGlyph = Alpha("#6F7887", 0.85);
+        public static readonly Color ScopeDisabledGlyph = Alpha("#66707F", 0.92);
         public static readonly Color ScopeDotGreen = Html("#10B981");
         public static readonly Color ScopeDotRed = Html("#EF4444");
         public static readonly Color ScopeHoverTint = Alpha("#FFFFFF", 0.30);

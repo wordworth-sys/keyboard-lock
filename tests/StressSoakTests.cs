@@ -1,7 +1,7 @@
-// KeyboardLock v3.0 暴力混沌测试与 7 天等效加速稳定性压测。
+// KeyboardLock 暴力混沌测试与 7 天等效加速稳定性压测。
 //
 // 安全边界：不安装全局钩子、不发送真实按键、不触碰真实桌面输入。
-// 全部在 KeyFilter 状态机、RawEventRing、离屏 GDI+ 位图与隐藏分层窗口上完成。
+// 全部在 KeyFilter 状态机、设备拓扑纯函数、离屏 GDI+ 位图与隐藏分层窗口上完成。
 //
 // 用法：
 //   StressSoakTests.exe --chaos      100 万次按键混沌

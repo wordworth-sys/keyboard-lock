@@ -326,8 +326,8 @@ namespace KeyboardLock.Alu
             else if (disabled)
             {
                 // 前置「不可用」圆形斜杠标记：与可切换的凸起缎面键形成一眼可辨的差别。
-                float glyphSize = 7.2f * s;
-                float glyphGap = 4.2f * s;
+                float glyphSize = 8.4f * s;
+                float glyphGap = 4.6f * s;
                 float labelW = AluText.MeasureWidth(g, label, fonts.ScopeLabel, 0f);
                 float groupW = glyphSize + glyphGap + labelW;
                 float left = rect.Left + (rect.Width - groupW) / 2f;
