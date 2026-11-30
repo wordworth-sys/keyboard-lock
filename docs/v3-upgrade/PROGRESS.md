@@ -193,6 +193,6 @@
 - **视觉验收**：展开胶囊 `320×68`（296×44 + 12dp 投影）；未锁定/已锁定药丸文字 ink 中心 `147 / 146.5 px`；四字/五字标签在 88dp 药丸内左右留白 `≥17px`；免驱动面板左右段 ⊘ + 灰字、中段绿/红点；100%/150% 与浅/深底全套导出逐张查看。
 - **最终压测第 1 轮**（独立进程，最终源码）：100 万按键 `40.0 ns/event`，残留 `0/0/0`，堆增长 `0 KB`；UI 帧 p95 `2.014ms`；7 天等效帧 p95 `1.974ms`；GDI/USER `19/14 → 19/14`（Δ`0/0`）；heap `+0.03%`；private `-0.20%`；耗时 `134.7s`。
 - **最终压测第 2 轮**（独立进程重跑）：100 万按键 `44.3 ns/event`，残留 `0/0/0`，堆增长 `0 KB`；UI 帧 p95 `1.974ms`；7 天等效帧 p95 `1.972ms`；GDI/USER `19/14 → 19/14`（Δ`0/0`）；heap `+0.64%`；private `+1.50%`；耗时 `132.3s`。
-- **产物**：`dist\KeyboardLock.exe` `349,696 B` / `3.1.0.0`；SHA256 `43988C12BF876343F03FA510456CBC82D25E0FD7318A7248B310A0D631482A1D`。
+- **产物**：`dist\KeyboardLock.exe` `349,696 B` / `3.1.0.0`；SHA256 `CAA776C7BB62C966D92E4FAF79409CC94AAF67378B87EF7C26B72F7C7534615F`。
 - **文档**：`README.md` 已更新为双后端对外说明与 `v3.1.0` 更新日志，全文无内部开发代号；`assets\screenshot.png` / `screenshot-locked.png` 已替换为 100% 免驱动真实形态；临时 `tests\snapshots\` 已清理。
-- **桌面同步**：停止旧 `3.0.1.0` 进程后，将最终 exe 复制到 `E:\AgentWorkspace\_shared\tools\keyboardlock\KeyboardLock.exe`，复核文件版本与 SHA256 一致。
+- **桌面同步**：停止旧 `3.0.1.0` 进程后，将最终 exe 复制到 `E:\AgentWorkspace\_shared\tools\keyboardlock\KeyboardLock.exe`，复核源/目标均为 `349,696 B`、`3.1.0.0`、SHA256 `CAA776C7…4615F`，逐字节一致。
