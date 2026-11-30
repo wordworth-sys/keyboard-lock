@@ -20,6 +20,7 @@ internal static class ProbeWatchdogTests
             Case("H8 INPUT 结构尺寸与进程位数匹配（x64=40 / x86=28）", TestInputLayout),
             Case("H9 仅 VK_F24 + 专属魔数才被识别为探针", TestProbePacketDetection),
             Case("H10 一次失联只计一次，结算后不会重复判故障", TestFaultSettlesOnce),
+            Case("H11 SendInput 未插入时取消在途探针，不计失联，且可立即重发", TestCancelPending),
         };
 
         foreach (var t in tests)
@@ -116,6 +117,17 @@ internal static class ProbeWatchdogTests
         Check(KeyboardHook.IsProbePacket(0x87, magic), "VK_F24 + magic must be a probe");
         Check(!KeyboardHook.IsProbePacket(0x87, IntPtr.Zero), "VK_F24 without magic is a real key");
         Check(!KeyboardHook.IsProbePacket(0x41, magic), "other vk with magic is not a probe");
+    }
+
+    private static void TestCancelPending()
+    {
+        ProbeWatchdog w = new ProbeWatchdog();
+        w.OnProbeSent(1000);
+        w.CancelPending();
+        Check(!w.IsPending, "cancel must clear pending");
+        Check(!w.Evaluate(2000), "cancelled probe must not fault");
+        Check(w.FaultCount == 0, "cancel must not count a fault");
+        Check(w.OnProbeSent(2100), "a new probe must be accepted after cancel");
     }
 
     private static void TestFaultSettlesOnce()

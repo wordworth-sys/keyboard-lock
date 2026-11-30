@@ -1,0 +1,90 @@
+// 真实钩子生命周期与 VK_F24 闭环心跳集成测试。
+// 只注入一对带专属魔数的 F24 探针并由钩子立即吞掉；不锁键盘、不影响任何前台输入。
+using System;
+using System.Threading;
+
+internal static class HookIntegrationTests
+{
+    private static int failures;
+
+    private static void Main()
+    {
+        try
+        {
+            TestHookLifecycleAndLoopback();
+        }
+        catch (Exception ex)
+        {
+            failures++;
+            Console.WriteLine("  FAIL: unexpected exception " + ex.GetType().Name + ": " + ex.Message);
+        }
+
+        Console.WriteLine(failures == 0
+            ? "\nAll 4 hook integration assertions passed."
+            : "\n" + failures + " hook integration assertion(s) failed.");
+        Environment.Exit(failures == 0 ? 0 : 1);
+    }
+
+    private static void TestHookLifecycleAndLoopback()
+    {
+        int error;
+        bool started = KeyboardHook.Start(out error);
+        Check(started, "KeyboardHook.Start must succeed, error=" + error);
+        if (!started)
+            return;
+
+        try
+        {
+            Thread.Sleep(120);
+            Check(KeyboardHook.IsRunning, "hook must report running");
+            Check(KeyboardHook.HasProbeTimer, "hook thread must own a generated probe timer id");
+            Check(KeyboardHook.IsRawInputAvailable, "raw input keyboard registration must be available");
+
+            int sentBefore = KeyboardHook.ProbeSentCount;
+            int ackBefore = KeyboardHook.ProbeAckCount;
+
+            // 投递一次立即自检：钩子线程 SendInput 一对 F24，自己的钩子回调收到后刷新回执并吞掉。
+            KeyboardHook.RequestProbeForTest();
+
+            bool acked = false;
+            for (int i = 0; i < 100; i++)
+            {
+                Thread.Sleep(20);
+                if (KeyboardHook.ProbeAckCount > ackBefore)
+                {
+                    acked = true;
+                    break;
+                }
+            }
+
+            Check(acked, "loopback probe must be acknowledged within 2s (sentBefore=" + sentBefore
+                + " ackBefore=" + ackBefore + " nowSent=" + KeyboardHook.ProbeSentCount
+                + " nowAck=" + KeyboardHook.ProbeAckCount + ")");
+            Check(KeyboardHook.ProbeSentCount > sentBefore, "probe must be injected via SendInput");
+            Check(KeyboardHook.ProbeFaultCount == 0, "healthy loopback must not report a fault");
+
+            bool reinstalled = KeyboardHook.Reinstall(out error);
+            Check(reinstalled, "Reinstall must succeed, error=" + error);
+            Thread.Sleep(120);
+            Check(KeyboardHook.IsRunning, "hook must still run after reinstall");
+            Check(KeyboardHook.HasProbeTimer, "reinstalled hook must own a fresh probe timer");
+
+            KeyboardHook.Stop();
+            Check(!KeyboardHook.IsRunning, "Stop must uninstall the hook");
+            Check(!KeyboardHook.HasProbeTimer, "Stop must kill the probe timer");
+        }
+        finally
+        {
+            KeyboardHook.Stop();
+        }
+    }
+
+    private static void Check(bool ok, string message)
+    {
+        if (!ok)
+        {
+            failures++;
+            Console.WriteLine("  FAIL: " + message);
+        }
+    }
+}

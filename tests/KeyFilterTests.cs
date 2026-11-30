@@ -352,6 +352,111 @@ internal static class KeyFilterTests
                     .Configure(LockPolicy.RawKeyboardKind.External, LockPolicy.LockScope.ExternalOnly)
                     .Down(A, B).Up(A, B);
             }),
+
+            Case("S2-1 BuiltInOnly：内置键盘全吞，外接键盘全放行且不延迟", () =>
+                new Rig("s2-builtin-only", locked: true)
+                    .Configure(LockPolicy.RawKeyboardKind.BuiltIn, LockPolicy.LockScope.BuiltInOnly)
+                    .Down(A, B).Up(A, B).Down(LCTRL, B).Up(LCTRL, B)
+                    .Configure(LockPolicy.RawKeyboardKind.External, LockPolicy.LockScope.BuiltInOnly)
+                    .Down(A, P).Up(A, P).Down(LCTRL, P).Up(LCTRL, P)),
+
+            Case("S2-2 ExternalOnly：外接键盘全吞，内置键盘全放行", () =>
+                new Rig("s2-external-only", locked: true)
+                    .Configure(LockPolicy.RawKeyboardKind.External, LockPolicy.LockScope.ExternalOnly)
+                    .Down(A, B).Up(A, B).Down(LCTRL, B).Up(LCTRL, B)
+                    .Configure(LockPolicy.RawKeyboardKind.BuiltIn, LockPolicy.LockScope.ExternalOnly)
+                    .Down(A, P).Up(A, P).Down(LCTRL, P).Up(LCTRL, P)),
+
+            Case("S2-3 AllKeyboards：内置与外接均吞掉", () =>
+            {
+                new Rig("s2-all-builtin", locked: true)
+                    .Configure(LockPolicy.RawKeyboardKind.BuiltIn, LockPolicy.LockScope.AllKeyboards)
+                    .Down(A, B).Up(A, B);
+                new Rig("s2-all-external", locked: true)
+                    .Configure(LockPolicy.RawKeyboardKind.External, LockPolicy.LockScope.AllKeyboards)
+                    .Down(A, B).Up(A, B);
+            }),
+
+            Case("S2-4 跨设备修饰键防卡键：外接 Shift 按住、内置 A 被吞，Shift 抬起仍放行", () =>
+                new Rig("s2-cross-modifier", locked: true)
+                    .Configure(LockPolicy.RawKeyboardKind.External, LockPolicy.LockScope.BuiltInOnly)
+                    .Down(LSHIFT, P)
+                    .Configure(LockPolicy.RawKeyboardKind.BuiltIn, LockPolicy.LockScope.BuiltInOnly)
+                    .Down(A, B).Up(A, B)
+                    .Configure(LockPolicy.RawKeyboardKind.External, LockPolicy.LockScope.BuiltInOnly)
+                    .Up(LSHIFT, P)),
+
+            Case("S2-5 跨设备快捷键保障：任一范围下 Ctrl+Alt+U 在任意键盘均可切换", () =>
+            {
+                // 仅锁内置：Ctrl+Alt 落在外接（放行），U 落在内置（被锁）依然触发解锁。
+                new Rig("s2-hotkey-builtin-scope", locked: true)
+                    .Configure(LockPolicy.RawKeyboardKind.External, LockPolicy.LockScope.BuiltInOnly)
+                    .Down(LCTRL, P).Down(LALT, P)
+                    .Configure(LockPolicy.RawKeyboardKind.BuiltIn, LockPolicy.LockScope.BuiltInOnly)
+                    .Down(U, T)
+                    .AssertLocked(false);
+
+                // 仅锁外接：Ctrl+Alt 落在内置（放行），U 落在外接（被锁）依然触发解锁。
+                new Rig("s2-hotkey-external-scope", locked: true)
+                    .Configure(LockPolicy.RawKeyboardKind.BuiltIn, LockPolicy.LockScope.ExternalOnly)
+                    .Down(LCTRL, P).Down(LALT, P)
+                    .Configure(LockPolicy.RawKeyboardKind.External, LockPolicy.LockScope.ExternalOnly)
+                    .Down(U, T)
+                    .AssertLocked(false);
+            }),
+
+            Case("S2-7 两块键盘同时按同一个键：设备通道独立配对，不把第二块当成自动重复", () =>
+                new Rig("s2-same-vk-two-devices", locked: true)
+                    .Configure(LockPolicy.RawKeyboardKind.BuiltIn, LockPolicy.LockScope.BuiltInOnly)
+                    .Down(A, B)
+                    .Configure(LockPolicy.RawKeyboardKind.External, LockPolicy.LockScope.BuiltInOnly)
+                    .Down(A, P).Up(A, P)
+                    .Configure(LockPolicy.RawKeyboardKind.BuiltIn, LockPolicy.LockScope.BuiltInOnly)
+                    .Up(A, B)),
+
+            Case("S2-8 两块键盘同时按住同一修饰键：各自 KEYUP 独立配对，零卡键", () =>
+                new Rig("s2-same-modifier-two-devices", locked: true)
+                    .Configure(LockPolicy.RawKeyboardKind.External, LockPolicy.LockScope.BuiltInOnly)
+                    .Down(LSHIFT, P)
+                    .Configure(LockPolicy.RawKeyboardKind.BuiltIn, LockPolicy.LockScope.BuiltInOnly)
+                    .Down(LSHIFT, B)
+                    .Configure(LockPolicy.RawKeyboardKind.External, LockPolicy.LockScope.BuiltInOnly)
+                    .Up(LSHIFT, P)
+                    .Configure(LockPolicy.RawKeyboardKind.BuiltIn, LockPolicy.LockScope.BuiltInOnly)
+                    .Up(LSHIFT, B)),
+
+            Case("S2-9 解锁后 1.5s 内重新加锁：旧口令前缀立即作废，不能拼成完整口令", () =>
+            {
+                var r = new Rig("s2-relock-reset", locked: true)
+                    .Type('u', B).Type('n', B).Type('l', B);
+                r.Locked = false;
+                r.Type('a', P);
+                r.Locked = true;
+                r.Type('o', B).Type('c', B).Type('k', B).AssertLocked(true);
+            }),
+
+            Case("S2-10 KEYDOWN 曾放行但 KEYUP 丢失后，Ctrl+Alt+U 的 KEYUP 仍必须放行（不卡键）", () =>
+                new Rig("s2-stale-passed-hotkey", locked: false)
+                    .Down(U, P)
+                    .Down(LCTRL, P, dt: 8000).Down(LALT, P).Down(U, T)
+                    .Up(U, P)
+                    .Up(LALT, P).Up(LCTRL, P)
+                    .AssertLocked(true)),
+
+            Case("S2-6 模式切换期间在途按键：已放行的 KEYDOWN 切换后 KEYUP 仍放行", () =>
+            {
+                var r = new Rig("s2-inflight-pass", locked: false)
+                    .Configure(LockPolicy.RawKeyboardKind.BuiltIn, LockPolicy.LockScope.BuiltInOnly)
+                    .Down(A, P);
+                r.Locked = true;
+                r.Up(A, P);
+
+                var blocked = new Rig("s2-inflight-block", locked: true)
+                    .Configure(LockPolicy.RawKeyboardKind.External, LockPolicy.LockScope.ExternalOnly)
+                    .Down(A, B);
+                blocked.Locked = false;
+                blocked.Up(A, B);
+            }),
         };
 
         foreach (var t in tests)

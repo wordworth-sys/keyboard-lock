@@ -4,3 +4,6 @@ obj/
 *.user
 *.suo
 .vs/
+
+# v3 visual QA snapshots (temporary)
+tests/snapshots/

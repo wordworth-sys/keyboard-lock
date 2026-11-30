@@ -1,5 +1,6 @@
 using System;
 using System.IO;
+using System.Runtime.InteropServices;
 using System.Text;
 
 /// <summary>
@@ -19,6 +20,12 @@ internal static class AppSettings
 
     private static readonly object sync = new object();
     private static readonly UTF8Encoding Utf8NoBom = new UTF8Encoding(false);
+
+    private const uint MOVEFILE_REPLACE_EXISTING = 0x00000001;
+    private const uint MOVEFILE_WRITE_THROUGH = 0x00000008;
+
+    [DllImport("kernel32.dll", CharSet = CharSet.Unicode, SetLastError = true)]
+    private static extern bool MoveFileExW(string lpExistingFileName, string lpNewFileName, uint dwFlags);
 
     private static bool loaded;
     private static string configPath;
@@ -126,12 +133,20 @@ internal static class AppSettings
     /// </summary>
     public static string NormalizePassphrase(string value)
     {
+        string normalized;
+        return TryNormalizePassphrase(value, out normalized) ? normalized : DefaultPassphrase;
+    }
+
+    /// <summary>严格校验口令；合法时输出小写归一化结果。用于设置对话框拦截非法输入。</summary>
+    public static bool TryNormalizePassphrase(string value, out string normalized)
+    {
+        normalized = null;
         if (value == null)
-            return DefaultPassphrase;
+            return false;
 
         string trimmed = value.Trim();
         if (trimmed.Length < 4 || trimmed.Length > 16)
-            return DefaultPassphrase;
+            return false;
 
         for (int i = 0; i < trimmed.Length; i++)
         {
@@ -140,10 +155,11 @@ internal static class AppSettings
                 || (c >= 'A' && c <= 'Z')
                 || (c >= '0' && c <= '9');
             if (!ok)
-                return DefaultPassphrase;
+                return false;
         }
 
-        return trimmed.ToLowerInvariant();
+        normalized = trimmed.ToLowerInvariant();
+        return true;
     }
 
     /// <summary>便携模式判定：exe 同目录存在 KeyboardLock.ini 就用它，否则用 LocalAppData。</summary>
@@ -216,32 +232,21 @@ internal static class AppSettings
             if (!string.IsNullOrEmpty(dir) && !Directory.Exists(dir))
                 Directory.CreateDirectory(dir);
 
-            File.WriteAllText(temp, text, Utf8NoBom);
-
-            if (File.Exists(path))
+            // 先写临时文件并 Flush(true) 落盘，再原子替换：掉电/强杀不会留下半截配置。
+            using (FileStream stream = new FileStream(temp, FileMode.Create, FileAccess.Write, FileShare.None,
+                4096, FileOptions.WriteThrough))
+            using (StreamWriter writer = new StreamWriter(stream, Utf8NoBom))
             {
-                try
-                {
-                    File.Replace(temp, path, null);
-                }
-                catch (IOException)
-                {
-                    ReplaceByCopy(temp, path);
-                }
-                catch (UnauthorizedAccessException)
-                {
-                    ReplaceByCopy(temp, path);
-                }
-                catch (NotSupportedException)
-                {
-                    ReplaceByCopy(temp, path);
-                }
-            }
-            else
-            {
-                File.Move(temp, path);
+                writer.Write(text);
+                writer.Flush();
+                stream.Flush(true);
             }
 
+            if (MoveFileExW(temp, path, MOVEFILE_REPLACE_EXISTING | MOVEFILE_WRITE_THROUGH))
+                return true;
+
+            // 少数文件系统不支持 WRITE_THROUGH（例如部分网络盘）：退化为覆盖复制，但临时文件已落盘。
+            ReplaceByCopy(temp, path);
             return true;
         }
         catch (Exception)

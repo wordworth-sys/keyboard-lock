@@ -52,6 +52,12 @@ internal sealed class ProbeWatchdog
         return true;
     }
 
+    /// <summary>探针根本没有注入成功（SendInput 返回 0，例如被 UIPI 拦截）：取消在途状态，不计失联。</summary>
+    public void CancelPending()
+    {
+        pending = false;
+    }
+
     /// <summary>收到闭环回执。只有正在等待的回执才能结算在途探针；迟到回执只计数。</summary>
     public void OnProbeAck()
     {
