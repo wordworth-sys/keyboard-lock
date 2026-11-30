@@ -12,8 +12,13 @@ if (-not (Test-Path $csc)) {
 
 $filterOut = Join-Path $env:TEMP 'KeyboardLock.KeyFilterTests.exe'
 & $csc /nologo /target:exe /codepage:65001 /warn:4 /warnaserror+ "/out:$filterOut" `
-    "$root\src\KeyFilter.cs" "$root\tests\KeyFilterTests.cs"
+    "$root\src\KeyFilter.cs" "$root\src\LockPolicy.cs" "$root\tests\KeyFilterTests.cs"
 if ($LASTEXITCODE -ne 0) { throw "csc (KeyFilterTests) failed with exit code $LASTEXITCODE" }
+
+$settingsOut = Join-Path $env:TEMP 'KeyboardLock.AppSettingsTests.exe'
+& $csc /nologo /target:exe /codepage:65001 /warn:4 /warnaserror+ "/out:$settingsOut" `
+    "$root\src\AppSettings.cs" "$root\src\LockPolicy.cs" "$root\tests\AppSettingsTests.cs"
+if ($LASTEXITCODE -ne 0) { throw "csc (AppSettingsTests) failed with exit code $LASTEXITCODE" }
 
 $aluSources = @(
     "$root\src\AluPanelRenderer.cs"
@@ -29,15 +34,20 @@ $renderOut = Join-Path $env:TEMP 'KeyboardLock.AluRenderTests.exe'
 if ($LASTEXITCODE -ne 0) { throw "csc (AluRenderTests) failed with exit code $LASTEXITCODE" }
 
 try {
-    Write-Host "[1/2] KeyFilter state-machine tests"
+    Write-Host "[1/3] KeyFilter state-machine tests"
     & $filterOut
     if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
 
     Write-Host ""
-    Write-Host "[2/2] AluPanelRenderer off-screen rendering tests"
+    Write-Host "[2/3] AppSettings portable-config tests"
+    & $settingsOut
+    if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+
+    Write-Host ""
+    Write-Host "[3/3] AluPanelRenderer off-screen rendering tests"
     & $renderOut
     exit $LASTEXITCODE
 }
 finally {
-    Remove-Item $filterOut, $renderOut -ErrorAction SilentlyContinue
+    Remove-Item $filterOut, $settingsOut, $renderOut -ErrorAction SilentlyContinue
 }
