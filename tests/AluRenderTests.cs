@@ -461,8 +461,8 @@ internal static class AluRenderTests
         Check(hiDpi.X == (2560 - size150.Width) / 2, "150% x must center exactly, got " + hiDpi.X);
         Check(hiDpi.Y == 40, "150% y must respect work area top, got " + hiDpi.Y);
 
-        Point sliding = AluOsdPainter.WindowOrigin(new Rectangle(0, 0, 1920, 1080), size100, 1f, 28);
-        Check(sliding.Y == 28, "slide offset must be applied, got " + sliding.Y);
+        Point sliding = AluOsdPainter.WindowOrigin(new Rectangle(0, 0, 1920, 1080), size100, 1f, -28);
+        Check(sliding.Y == -28, "hidden capsule must sit above the work area, got " + sliding.Y);
     }
 
     private static void CheckCornerTransparent(Bitmap bmp, string label)

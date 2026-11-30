@@ -276,7 +276,7 @@ internal sealed class AluOsdForm : Form
         if (alphaValue > 1f)
             alphaValue = 1f;
 
-        int offsetY = (int)Math.Round((1f - slide) * SlideDistance * scale);
+        int offsetY = (int)Math.Round((slide - 1f) * SlideDistance * scale);
         byte constantAlpha = (byte)Math.Round(alphaValue * 255f);
 
         surface.Update(Handle, bitmapX, bitmapY + offsetY, constantAlpha);
