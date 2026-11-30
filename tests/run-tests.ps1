@@ -13,24 +13,24 @@ if (-not (Test-Path $csc)) {
 [Console]::OutputEncoding = [System.Text.Encoding]::UTF8
 
 $filterOut = Join-Path $env:TEMP 'KeyboardLock.KeyFilterTests.exe'
-& $csc /nologo /target:exe /codepage:65001 /warn:4 /warnaserror+ "/out:$filterOut" `
+& $csc /nologo /target:exe /platform:x64 /codepage:65001 /warn:4 /warnaserror+ "/out:$filterOut" `
     "$root\src\KeyFilter.cs" "$root\src\LockPolicy.cs" "$root\tests\KeyFilterTests.cs"
 if ($LASTEXITCODE -ne 0) { throw "csc (KeyFilterTests) failed with exit code $LASTEXITCODE" }
 
 $settingsOut = Join-Path $env:TEMP 'KeyboardLock.AppSettingsTests.exe'
-& $csc /nologo /target:exe /codepage:65001 /warn:4 /warnaserror+ "/out:$settingsOut" `
+& $csc /nologo /target:exe /platform:x64 /codepage:65001 /warn:4 /warnaserror+ "/out:$settingsOut" `
     "$root\src\AppSettings.cs" "$root\src\LockPolicy.cs" "$root\tests\AppSettingsTests.cs"
 if ($LASTEXITCODE -ne 0) { throw "csc (AppSettingsTests) failed with exit code $LASTEXITCODE" }
 
 $heartbeatOut = Join-Path $env:TEMP 'KeyboardLock.ProbeWatchdogTests.exe'
-& $csc /nologo /target:exe /codepage:65001 /warn:4 /warnaserror+ "/out:$heartbeatOut" `
+& $csc /nologo /target:exe /platform:x64 /codepage:65001 /warn:4 /warnaserror+ "/out:$heartbeatOut" `
     "$root\src\ProbeWatchdog.cs" "$root\src\KeyboardHook.cs" "$root\src\InterceptionBackend.cs" `
     "$root\src\KeyFilter.cs" "$root\src\LockPolicy.cs" "$root\src\RawDeviceManager.cs" `
     "$root\tests\ProbeWatchdogTests.cs"
 if ($LASTEXITCODE -ne 0) { throw "csc (ProbeWatchdogTests) failed with exit code $LASTEXITCODE" }
 
 $deviceOut = Join-Path $env:TEMP 'KeyboardLock.RawDeviceManagerTests.exe'
-& $csc /nologo /target:exe /codepage:65001 /warn:4 /warnaserror+ "/out:$deviceOut" `
+& $csc /nologo /target:exe /platform:x64 /codepage:65001 /warn:4 /warnaserror+ "/out:$deviceOut" `
     "$root\src\RawDeviceManager.cs" "$root\src\LockPolicy.cs" "$root\tests\RawDeviceManagerTests.cs"
 if ($LASTEXITCODE -ne 0) { throw "csc (RawDeviceManagerTests) failed with exit code $LASTEXITCODE" }
 
@@ -43,7 +43,7 @@ $aluSources += @(Get-ChildItem -Path (Join-Path $root 'src\alu') -Filter '*.cs' 
     Sort-Object Name | ForEach-Object { $_.FullName })
 
 $hookOut = Join-Path $env:TEMP 'KeyboardLock.HookIntegrationTests.exe'
-& $csc /nologo /target:exe /codepage:65001 /warn:4 /warnaserror+ "/out:$hookOut" `
+& $csc /nologo /target:exe /platform:x64 /codepage:65001 /warn:4 /warnaserror+ "/out:$hookOut" `
     "$root\src\KeyboardHook.cs" "$root\src\InterceptionBackend.cs" "$root\src\KeyFilter.cs" `
     "$root\src\ProbeWatchdog.cs" "$root\src\LockPolicy.cs" "$root\src\RawDeviceManager.cs" `
     "$root\tests\HookIntegrationTests.cs"
@@ -66,26 +66,26 @@ $leakSources += @(Get-ChildItem -Path (Join-Path $root 'src\alu') -Filter '*.cs'
     Sort-Object Name | ForEach-Object { $_.FullName })
 
 $leakOut = Join-Path $env:TEMP 'KeyboardLock.ResourceLeakTests.exe'
-& $csc /nologo /target:exe /codepage:65001 /warn:4 /warnaserror+ "/out:$leakOut" `
+& $csc /nologo /target:exe /platform:x64 /codepage:65001 /warn:4 /warnaserror+ "/out:$leakOut" `
     /r:System.dll /r:System.Drawing.dll /r:System.Windows.Forms.dll `
     $leakSources
 if ($LASTEXITCODE -ne 0) { throw "csc (ResourceLeakTests) failed with exit code $LASTEXITCODE" }
 
 $perfOut = Join-Path $env:TEMP 'KeyboardLock.PerfBenchTests.exe'
-& $csc /nologo /target:exe /codepage:65001 /warn:4 /warnaserror+ "/out:$perfOut" `
+& $csc /nologo /target:exe /platform:x64 /codepage:65001 /warn:4 /warnaserror+ "/out:$perfOut" `
     /r:System.dll /r:System.Drawing.dll /r:System.Windows.Forms.dll `
     $perfSources
 if ($LASTEXITCODE -ne 0) { throw "csc (PerfBenchTests) failed with exit code $LASTEXITCODE" }
 
 $renderOut = Join-Path $env:TEMP 'KeyboardLock.AluRenderTests.exe'
-& $csc /nologo /target:exe /codepage:65001 /warn:4 /warnaserror+ "/out:$renderOut" `
+& $csc /nologo /target:exe /platform:x64 /codepage:65001 /warn:4 /warnaserror+ "/out:$renderOut" `
     /r:System.dll /r:System.Drawing.dll /r:System.Windows.Forms.dll `
     $aluSources
 if ($LASTEXITCODE -ne 0) { throw "csc (AluRenderTests) failed with exit code $LASTEXITCODE" }
 
 # 双后端纯逻辑测试：不需要 GDI+，只引用状态机、设备分类与 Interception 动态加载层。
 $interceptionOut = Join-Path $env:TEMP 'KeyboardLock.InterceptionTests.exe'
-& $csc /nologo /target:exe /codepage:65001 /warn:4 /warnaserror+ "/out:$interceptionOut" `
+& $csc /nologo /target:exe /platform:x64 /codepage:65001 /warn:4 /warnaserror+ "/out:$interceptionOut" `
     "$root\src\InterceptionBackend.cs" "$root\src\KeyboardHook.cs" "$root\src\KeyFilter.cs" `
     "$root\src\ProbeWatchdog.cs" "$root\src\LockPolicy.cs" "$root\src\RawDeviceManager.cs" `
     "$root\src\alu\AluPanelState.cs" "$root\tests\InterceptionTests.cs"

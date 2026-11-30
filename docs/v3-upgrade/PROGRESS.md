@@ -177,6 +177,7 @@
 - 新增 `InterceptionTests` 10 项（X1–X10）：ABI 尺寸/偏移、扩展键映射、Pause 不误判 Ctrl、A-Z/0-9/U、强制 SAS、Modifier 安全、无驱动干净失败、免驱动全锁、引导判定。
 - `AluRenderTests` 23 项：新增 O5 双态严格对称（100%/150%）、O6 全状态文字不溢出/不碰按钮、P1 免驱动禁用态像素、P2 点击转引导。
 - `ProbeWatchdogTests` 移除已废弃的 H12（不再猜测注入设备来源）。
+- `testsun-tests.ps1` 全部测试编译固定 `/platform:x64 /warn:4 /warnaserror+`，与驱动 ABI 及发行构建一致。
 - 实测：`build.ps1` 0 警告 0 错误；`dotnet build -c Release` 0 警告 0 错误；单测 **50 + 12 + 11 + 23 + Hook + 23 + Perf + Leak + 10** 全绿。
 - 视觉：OSD 展开位图 **320×68**；未锁定/已锁定药丸文字 ink 中心 147 / 146.5 px（≤0.5px 偏差）；免驱动面板「全部」绿点 + 左右 ⊘ 灰字；150% 同样清晰。
 
