@@ -5,14 +5,14 @@ using System.Drawing.Drawing2D;
 namespace KeyboardLock.Alu
 {
     /// <summary>
-    /// 铝合金面板渲染器：把「机身 + 标题栏 + 凹槽模块 + 主键 + 页脚」组装成一幅画面。
+    /// 方案 B 面板渲染器：「Mac Unibody 同心圆电源键魔方」。
     ///
-    /// 分层架构：
-    ///   · Static Cache：机身（含 CNC 拉丝纹）、标题栏底板、凹槽外框、导轨、玻璃状态窗、
-    ///     主键槽、页脚键帽——只在尺寸 / DPI 变化时重建一次；
-    ///   · Dynamic Overlay：标题文字、窗口控制键、滑块、LED 与状态文字、主键状态——每帧只重画这些区域。
+    /// 分层：
+    ///   · Static Cache：机身 + 拉丝纹 + 标题栏底板 + 圆盘铣削凹槽 + 药丸外壳 + 键帽 + 窗口键槽；
+    ///   · Pre-rendered Discs：车削金属圆键 normal / locked / unavailable 三张位图（DPI 变化时重建）；
+    ///   · Dynamic Overlay：360° 光导环与呼吸、圆键下沉/悬停、三段药丸选中态、标题、窗口键悬停。
     ///
-    /// 局部重绘：<see cref="Draw"/> 接收失效矩形，先贴静态底图，再只绘制与之相交的动态区块。
+    /// 局部重绘：只处理与 clip 相交的动态区块；空闲时窗口键不再重画。
     /// </summary>
     internal sealed class AluPanelRenderer : IDisposable
     {
@@ -20,41 +20,52 @@ namespace KeyboardLock.Alu
         private AluFonts fonts;
         private Size cachedSize = Size.Empty;
         private Bitmap staticCache;
-        private Bitmap thumbNormalCache;
-        private Bitmap thumbDraggingCache;
-        private Bitmap keyNormalCache;
-        private Bitmap keyLockedCache;
+        private Bitmap dialNormalCache;
+        private Bitmap dialLockedCache;
+        private Bitmap dialDisabledCache;
+        private Bitmap ringNormalCache;
+        private Bitmap ringLockedCache;
+        private Bitmap ringDisabledCache;
+        private Bitmap glowNormalCache;
+        private Bitmap glowLockedCache;
+        private Bitmap glowDisabledCache;
+        private Bitmap scopeCache;
+        private LockPolicy.LockScope scopeCacheScope;
+        private AluPanelState scopeCacheState;
+        private float scopeCacheScale = -1f;
         private float visualCacheScale = -1f;
         private bool disposed;
 
-        /// <summary>面板当前状态（未锁定 / 已锁定 / 钩子不可用）。</summary>
         public AluPanelState State { get; set; }
-
-        /// <summary>当前实际生效的锁定范围，用于状态窗副文案。</summary>
         public LockPolicy.LockScope Scope { get; set; }
 
-        /// <summary>滑块进度：0 = FREE（左），1 = HOLD（右）。由动画引擎 / 拖拽驱动。</summary>
-        public float SliderPosition { get; set; }
+        /// <summary>圆盘锁定下沉进度 0..1（180ms 缓动）。</summary>
+        public float LockProgress { get; set; }
 
-        /// <summary>滑块是否正在被鼠标拖拽（投影略深）。</summary>
-        public bool DraggingSlider { get; set; }
+        /// <summary>圆盘悬停强度 0..1。</summary>
+        public float DialHover { get; set; }
 
-        /// <summary>主操作键悬停强度 0..1。</summary>
-        public float HoverMain { get; set; }
+        /// <summary>圆盘按压强度 0..1。</summary>
+        public float DialPress { get; set; }
 
-        /// <summary>主操作键按压深度 0..1。</summary>
-        public float PressMain { get; set; }
-
-        /// <summary>最小化键悬停强度 0..1。</summary>
+        /// <summary>最小化键悬停强度。</summary>
         public float HoverMinimize { get; set; }
 
-        /// <summary>关闭（收进托盘）键悬停强度 0..1。</summary>
+        /// <summary>收进托盘键悬停强度。</summary>
         public float HoverClose { get; set; }
 
-        /// <summary>锁定态宝石 LED 呼吸相位 0..1。</summary>
+        /// <summary>锁定态红宝石光导环呼吸相位 0..1。</summary>
         public float LedBreath { get; set; }
 
-        /// <summary>当前尺寸下的布局度量（未绘制过则按默认尺寸生成）。</summary>
+        private int hoverScopeSegment = -1;
+
+        /// <summary>范围药丸当前悬停段：-1 无，0 内置，1 全部，2 外接。</summary>
+        public int HoverScopeSegment
+        {
+            get { return hoverScopeSegment; }
+            set { hoverScopeSegment = value; }
+        }
+
         public AluMetrics Metrics
         {
             get
@@ -67,31 +78,23 @@ namespace KeyboardLock.Alu
             }
         }
 
-        /// <summary>窗口控制键区块（含投影外扩）的失效矩形。</summary>
+        /// <summary>圆盘区域（含柔和外溢光晕与投影）。</summary>
+        public Rectangle DialBounds
+        {
+            get { return Bounds(Metrics.DialOuter, 18f * Metrics.Scale); }
+        }
+
+        /// <summary>三段药丸区域（含外壳投影）。</summary>
+        public Rectangle ScopeBounds
+        {
+            get { return Bounds(Metrics.ScopeBar, 5f * Metrics.Scale); }
+        }
+
         public Rectangle WindowControlsBounds
         {
             get { return Bounds(Metrics.WinSlot, 3f * Metrics.Scale); }
         }
 
-        /// <summary>主操作键区块（含投影外扩）的失效矩形。</summary>
-        public Rectangle MainButtonBounds
-        {
-            get { return Rectangle.Ceiling(Inflate(Metrics.MainSlot, 12f * Metrics.Scale)); }
-        }
-
-        /// <summary>滑块槽（含 10dp 投影边距）的失效矩形。</summary>
-        public Rectangle SliderBounds
-        {
-            get { return Rectangle.Ceiling(Inflate(Metrics.SliderBay, 12f * Metrics.Scale)); }
-        }
-
-        /// <summary>状态窗（含 LED 光晕）的失效矩形。</summary>
-        public Rectangle StatusBounds
-        {
-            get { return Rectangle.Ceiling(Inflate(Metrics.StatusWindow, 8f * Metrics.Scale)); }
-        }
-
-        /// <summary>绘制面板中与 clip 相交的部分。clip 取 PaintEventArgs.ClipRectangle。</summary>
         public void Draw(Graphics g, Size size, Rectangle clip)
         {
             if (g == null || disposed || size.Width <= 0 || size.Height <= 0)
@@ -107,40 +110,37 @@ namespace KeyboardLock.Alu
             {
                 g.SmoothingMode = SmoothingMode.AntiAlias;
                 g.PixelOffsetMode = PixelOffsetMode.HighQuality;
-                // 必须是 Default：HighQuality 会启用伽马校正混合，半透明高光会明显发白。
                 g.CompositingQuality = CompositingQuality.Default;
                 g.TextRenderingHint = System.Drawing.Text.TextRenderingHint.AntiAliasGridFit;
 
                 if (staticCache != null)
                     g.DrawImageUnscaled(staticCache, 0, 0);
 
-                if (c.IntersectsWith(m.SliderBoundsDirty()))
+                if (c.IntersectsWith(DialBounds))
                 {
                     EnsureVisualCaches();
-                    AluSliderBayPainter.DrawThumbBitmap(g,
-                        DraggingSlider ? thumbDraggingCache : thumbNormalCache,
-                        m, SliderPosition);
+                    AluDialPainter.DrawDial(g, m, fonts, State, DialHover, DialPress,
+                        LockProgress, LedBreath, dialNormalCache, dialLockedCache, dialDisabledCache,
+                        ringNormalCache, ringLockedCache, ringDisabledCache,
+                        glowNormalCache, glowLockedCache, glowDisabledCache);
                 }
 
-                if (c.IntersectsWith(m.StatusWindow))
-                    AluStatusPainter.DrawContent(g, m, fonts, State, Scope, LedBreath);
-
-                if (c.IntersectsWith(MainButtonBounds))
+                if (c.IntersectsWith(ScopeBounds))
                 {
-                    EnsureVisualCaches();
-                    AluMainButtonPainter.DrawCachedKey(g, m, fonts, State,
-                        HoverMain, PressMain, keyNormalCache, keyLockedCache);
+                    EnsureScopeCache();
+                    if (scopeCache != null)
+                        g.DrawImageUnscaled(scopeCache,
+                            (int)Math.Round(m.ScopeBar.Left), (int)Math.Round(m.ScopeBar.Top));
+                    AluScopeBarPainter.DrawOverlay(g, m, fonts, Scope, State, HoverScopeSegment, LedBreath);
                 }
 
                 if (c.IntersectsWith(m.WindowTitle))
-                    AluTitleBarPainter.DrawTitle(g, m, fonts, State);
+                    AluTitleBarPainter.DrawTitle(g, m, fonts);
 
-                // 窗口键正常态已经预渲染进静态缓存；只有悬停动画期间才需要重画。
-                if (HoverMinimize > 0.002f || HoverClose > 0.002f)
-                {
-                    if (c.IntersectsWith(WindowControlsBounds))
-                        AluTitleBarPainter.DrawWindowKeys(g, m, HoverMinimize, HoverClose);
-                }
+                // 窗口键正常态已在静态缓存中；只有悬停动画期间才重画。
+                if ((HoverMinimize > 0.002f || HoverClose > 0.002f)
+                    && c.IntersectsWith(WindowControlsBounds))
+                    AluTitleBarPainter.DrawWindowKeys(g, m, HoverMinimize, HoverClose);
             }
             finally
             {
@@ -148,7 +148,6 @@ namespace KeyboardLock.Alu
             }
         }
 
-        /// <summary>命中测试：返回指针落在哪个可交互区域上。</summary>
         public AluHitTarget HitTest(Point point)
         {
             AluMetrics m = Metrics;
@@ -157,34 +156,36 @@ namespace KeyboardLock.Alu
                 return AluHitTarget.Minimize;
             if (m.CloseButton.Contains(point))
                 return AluHitTarget.CloseToTray;
-            if (m.MainButton.Contains(point))
-                return AluHitTarget.MainButton;
-            if (m.SliderBay.Contains(point))
-                return AluHitTarget.SliderBay;
-            if (m.Module.Contains(point))
-                return AluHitTarget.ToggleModule;
+
+            if (m.DialContains(point))
+                return AluHitTarget.Dial;
+
+            int segment = m.ScopeSegmentAt(point);
+            if (segment == 0)
+                return AluHitTarget.ScopeBuiltIn;
+            if (segment == 1)
+                return AluHitTarget.ScopeAll;
+            if (segment == 2)
+                return AluHitTarget.ScopeExternal;
+
             if (m.TitleBar.Contains(point))
                 return AluHitTarget.TitleBar;
 
             return AluHitTarget.None;
         }
 
-        /// <summary>某个区域当前是否可交互（空白区不可交互；钩子不可用时锁定操作失效）。</summary>
         public bool IsInteractive(AluHitTarget target)
         {
             if (target == AluHitTarget.None)
                 return false;
-            if (target == AluHitTarget.ToggleModule
-                || target == AluHitTarget.MainButton
-                || target == AluHitTarget.SliderBay)
+            if (target == AluHitTarget.Dial)
                 return State != AluPanelState.Unavailable;
             return true;
         }
 
-        /// <summary>释放静态底图（窗口隐藏入托盘时调用，交还大块位图内存）。</summary>
+        /// <summary>释放大块静态底图；圆盘缓存很小，保留给托盘唤回秒开。</summary>
         public void ReleaseStaticCache()
         {
-            // 只释放大块静态底图；滑块/主键预渲染位图很小（约 0.6MB），保留下来让托盘唤回只需重建底图。
             if (staticCache != null)
             {
                 staticCache.Dispose();
@@ -200,6 +201,7 @@ namespace KeyboardLock.Alu
 
             ReleaseStaticCache();
             DisposeVisualCaches();
+            DisposeScopeCache();
             if (fonts != null)
             {
                 fonts.Dispose();
@@ -222,62 +224,81 @@ namespace KeyboardLock.Alu
 
                 ReleaseStaticCache();
                 DisposeVisualCaches();
+                DisposeScopeCache();
             }
 
             if (fonts == null)
                 fonts = new AluFonts(metrics.Scale);
-
             if (staticCache == null)
                 BuildStaticCache(size);
-
             EnsureVisualCaches();
         }
 
-        /// <summary>滑块与主键的预渲染位图只在 DPI / 尺寸变化时重建一次。</summary>
         private void EnsureVisualCaches()
         {
             if (visualCacheScale == metrics.Scale
-                && thumbNormalCache != null
-                && keyNormalCache != null)
+                && dialNormalCache != null
+                && dialLockedCache != null
+                && dialDisabledCache != null)
                 return;
 
             DisposeVisualCaches();
             visualCacheScale = metrics.Scale;
 
-            thumbNormalCache = AluSliderBayPainter.RenderThumbBitmap(metrics, fonts, false);
-            thumbDraggingCache = AluSliderBayPainter.RenderThumbBitmap(metrics, fonts, true);
-            keyNormalCache = AluMainButtonPainter.RenderKeyBitmap(metrics, false);
-            keyLockedCache = AluMainButtonPainter.RenderKeyBitmap(metrics, true);
+            dialNormalCache = AluDialPainter.RenderDiscBitmap(metrics, fonts, AluPanelState.Unlocked);
+            dialLockedCache = AluDialPainter.RenderDiscBitmap(metrics, fonts, AluPanelState.Locked);
+            dialDisabledCache = AluDialPainter.RenderDiscBitmap(metrics, fonts, AluPanelState.Unavailable);
+            ringNormalCache = AluDialPainter.RenderRingBitmap(metrics, AluPanelState.Unlocked);
+            ringLockedCache = AluDialPainter.RenderRingBitmap(metrics, AluPanelState.Locked);
+            ringDisabledCache = AluDialPainter.RenderRingBitmap(metrics, AluPanelState.Unavailable);
+            glowNormalCache = AluDialPainter.RenderGlowBitmap(metrics, AluPanelState.Unlocked);
+            glowLockedCache = AluDialPainter.RenderGlowBitmap(metrics, AluPanelState.Locked);
+            glowDisabledCache = AluDialPainter.RenderGlowBitmap(metrics, AluPanelState.Unavailable);
+        }
+
+        private void EnsureScopeCache()
+        {
+            if (scopeCacheScale == metrics.Scale
+                && scopeCacheScope == Scope
+                && scopeCacheState == State
+                && scopeCache != null)
+                return;
+
+            DisposeScopeCache();
+            scopeCacheScale = metrics.Scale;
+            scopeCacheScope = Scope;
+            scopeCacheState = State;
+            scopeCache = AluScopeBarPainter.RenderBaseBitmap(metrics, fonts, Scope, State);
+        }
+
+        private void DisposeScopeCache()
+        {
+            if (scopeCache != null)
+            {
+                scopeCache.Dispose();
+                scopeCache = null;
+            }
+            scopeCacheScale = -1f;
         }
 
         private void DisposeVisualCaches()
         {
-            if (thumbNormalCache != null)
-            {
-                thumbNormalCache.Dispose();
-                thumbNormalCache = null;
-            }
-            if (thumbDraggingCache != null)
-            {
-                thumbDraggingCache.Dispose();
-                thumbDraggingCache = null;
-            }
-            if (keyNormalCache != null)
-            {
-                keyNormalCache.Dispose();
-                keyNormalCache = null;
-            }
-            if (keyLockedCache != null)
-            {
-                keyLockedCache.Dispose();
-                keyLockedCache = null;
-            }
+            if (dialNormalCache != null) { dialNormalCache.Dispose(); dialNormalCache = null; }
+            if (dialLockedCache != null) { dialLockedCache.Dispose(); dialLockedCache = null; }
+            if (dialDisabledCache != null) { dialDisabledCache.Dispose(); dialDisabledCache = null; }
+            if (ringNormalCache != null) { ringNormalCache.Dispose(); ringNormalCache = null; }
+            if (ringLockedCache != null) { ringLockedCache.Dispose(); ringLockedCache = null; }
+            if (ringDisabledCache != null) { ringDisabledCache.Dispose(); ringDisabledCache = null; }
+            if (glowNormalCache != null) { glowNormalCache.Dispose(); glowNormalCache = null; }
+            if (glowLockedCache != null) { glowLockedCache.Dispose(); glowLockedCache = null; }
+            if (glowDisabledCache != null) { glowDisabledCache.Dispose(); glowDisabledCache = null; }
             visualCacheScale = -1f;
         }
 
         private void BuildStaticCache(Size size)
         {
-            Bitmap bitmap = new Bitmap(size.Width, size.Height, System.Drawing.Imaging.PixelFormat.Format32bppPArgb);
+            Bitmap bitmap = new Bitmap(size.Width, size.Height,
+                System.Drawing.Imaging.PixelFormat.Format32bppPArgb);
             try
             {
                 using (Graphics g = Graphics.FromImage(bitmap))
@@ -288,29 +309,24 @@ namespace KeyboardLock.Alu
                     g.TextRenderingHint = System.Drawing.Text.TextRenderingHint.AntiAliasGridFit;
                     g.Clear(Color.Transparent);
 
-                    // 机身单独画在一张临时图层上：释放 Graphics 后再 LockBits 叠加拉丝纹，
-                    // 避免 GDI+ 画布与 LockBits 同时持有同一块像素导致原生状态损坏。
                     using (Bitmap chassisLayer = new Bitmap(size.Width, size.Height,
                         System.Drawing.Imaging.PixelFormat.Format32bppPArgb))
                     {
-                        using (Graphics chassisGraphics = Graphics.FromImage(chassisLayer))
+                        using (Graphics cg = Graphics.FromImage(chassisLayer))
                         {
-                            chassisGraphics.SmoothingMode = SmoothingMode.AntiAlias;
-                            chassisGraphics.PixelOffsetMode = PixelOffsetMode.HighQuality;
-                            chassisGraphics.CompositingQuality = CompositingQuality.Default;
-                            chassisGraphics.TextRenderingHint = System.Drawing.Text.TextRenderingHint.AntiAliasGridFit;
-                            chassisGraphics.Clear(Color.Transparent);
-                            AluChassisPainter.DrawStatic(chassisGraphics, metrics);
+                            cg.SmoothingMode = SmoothingMode.AntiAlias;
+                            cg.PixelOffsetMode = PixelOffsetMode.HighQuality;
+                            cg.CompositingQuality = CompositingQuality.Default;
+                            cg.Clear(Color.Transparent);
+                            AluChassisPainter.DrawStatic(cg, metrics);
                         }
 
                         AluSurface.ApplyBrushedGrain(chassisLayer, 0x4B4C4B, 4);
                         g.DrawImageUnscaled(chassisLayer, 0, 0);
                     }
 
-                    AluChassisPainter.DrawRecessedModule(g, metrics);
-                    AluSliderBayPainter.DrawRail(g, metrics, fonts);
-                    AluStatusPainter.DrawGlass(g, metrics);
-                    AluMainButtonPainter.DrawSlot(g, metrics);
+                    AluDialPainter.DrawGrooveStatic(g, metrics);
+                    AluScopeBarPainter.DrawShell(g, metrics);
                     AluFooterPainter.Draw(g, metrics, fonts);
                     AluTitleBarPainter.DrawWindowSlot(g, metrics);
                     AluTitleBarPainter.DrawWindowKeys(g, metrics, 0f, 0f);
@@ -334,17 +350,6 @@ namespace KeyboardLock.Alu
         private static Rectangle Bounds(RectangleF r, float inflate)
         {
             return Rectangle.Ceiling(Inflate(r, inflate));
-        }
-    }
-
-    internal static class AluMetricsExtensions
-    {
-        /// <summary>滑块槽含投影的脏矩形。</summary>
-        public static RectangleF SliderBoundsDirty(this AluMetrics m)
-        {
-            RectangleF r = m.SliderBay;
-            r.Inflate(12f * m.Scale, 12f * m.Scale);
-            return r;
         }
     }
 }

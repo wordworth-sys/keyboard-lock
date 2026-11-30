@@ -5,13 +5,8 @@ using System.Windows.Forms;
 namespace KeyboardLock.Alu
 {
     /// <summary>
-    /// 承载 <see cref="AluPanelRenderer"/> 的控件：把鼠标事件翻译成面板动作，
-    /// 并用 <see cref="AluAnimator"/> 驱动滑块、悬停、按压与 LED 呼吸。
-    ///
-    /// 交互：
-    ///   · 主键 / 状态窗点击切换锁定；
-    ///   · 滑块可按住拖拽，松手时过半吸附翻转，未过半回弹；
-    ///   · 标题栏拖动窗口，右上角双键最小化 / 收进托盘。
+    /// 方案 B 交互层：中央电源圆盘点击锁/解，三段药丸直选锁定范围，标题栏拖动，
+    /// 右上角双键最小化 / 收进托盘。
     /// </summary>
     internal sealed class AluPanelView : Control
     {
@@ -22,22 +17,15 @@ namespace KeyboardLock.Alu
         private AluHitTarget pressedTarget = AluHitTarget.None;
         private AluHitTarget hoverTarget = AluHitTarget.None;
         private AluPanelState state = AluPanelState.Unlocked;
-        private bool sliderDragging;
-        private int dragStartX;
-        private float dragStartPosition;
         private float breathPhase;
 
-        /// <summary>点一下凹槽模块、主操作键或滑块导轨（切换锁定）。</summary>
         public event EventHandler ToggleRequested;
-
-        /// <summary>点最小化。</summary>
         public event EventHandler MinimizeRequested;
-
-        /// <summary>点关闭（收进托盘）。</summary>
         public event EventHandler CloseToTrayRequested;
-
-        /// <summary>在标题栏上按下鼠标（拖动窗口）。</summary>
         public event EventHandler DragRequested;
+
+        /// <summary>三段药丸直选：请求切换为对应显式 LockMode。</summary>
+        public event Action<LockPolicy.LockMode> ScopeRequested;
 
         public AluPanelView()
         {
@@ -52,15 +40,15 @@ namespace KeyboardLock.Alu
 
             renderer.State = AluPanelState.Unlocked;
             renderer.Scope = LockPolicy.LockScope.AllKeyboards;
-            renderer.SliderPosition = 0f;
+            renderer.LockProgress = 0f;
+            renderer.HoverScopeSegment = -1;
 
             animator.Frame += OnAnimatorFrame;
 
-            breathTimer.Interval = 40; // 25fps 低频呼吸，静止时完全停表
+            breathTimer.Interval = 40; // 25fps 低频呼吸；隐藏立即停表
             breathTimer.Tick += OnBreathTick;
         }
 
-        /// <summary>面板状态；变更后滑块以 180ms 阻尼动画滑向目标，同时启停 LED 呼吸。</summary>
         public AluPanelState State
         {
             get { return state; }
@@ -72,17 +60,26 @@ namespace KeyboardLock.Alu
                 state = value;
                 renderer.State = value;
 
-                if (sliderDragging)
-                    EndSliderDrag(false);
-
                 float target = value == AluPanelState.Locked ? 1f : 0f;
-                animator.AnimateTo(AluAnimator.ChannelSlider, target, 180, AluEase.EaseOutCubic);
-                UpdateBreathTimer();
-                Invalidate();
+                if (Visible)
+                {
+                    animator.AnimateTo(AluAnimator.ChannelSlider, target, 180, AluEase.EaseOutCubic);
+                    UpdateBreathTimer();
+                }
+                else
+                {
+                    animator.SetImmediate(AluAnimator.ChannelSlider, target);
+                    renderer.LockProgress = target;
+                    renderer.LedBreath = 0f;
+                    breathTimer.Stop();
+                }
+
+                Invalidate(renderer.DialBounds);
+                Invalidate(renderer.ScopeBounds);
             }
         }
 
-        /// <summary>当前实际生效的锁定范围（状态窗副文案）。</summary>
+        /// <summary>当前实际生效的锁定范围；由主窗体在拓扑/模式变化后推送。</summary>
         public LockPolicy.LockScope Scope
         {
             get { return renderer.Scope; }
@@ -91,7 +88,7 @@ namespace KeyboardLock.Alu
                 if (renderer.Scope == value)
                     return;
                 renderer.Scope = value;
-                Invalidate(renderer.StatusBounds);
+                Invalidate(renderer.ScopeBounds);
             }
         }
 
@@ -104,31 +101,33 @@ namespace KeyboardLock.Alu
         {
             base.OnMouseMove(e);
 
-            if (sliderDragging)
+            AluHitTarget target = renderer.HitTest(e.Location);
+            SetHover(target);
+
+            int segment = -1;
+            if (target == AluHitTarget.ScopeBuiltIn)
+                segment = 0;
+            else if (target == AluHitTarget.ScopeAll)
+                segment = 1;
+            else if (target == AluHitTarget.ScopeExternal)
+                segment = 2;
+
+            if (segment != renderer.HoverScopeSegment)
             {
-                float travel = renderer.Metrics.ThumbTravel;
-                if (travel <= 0f)
-                    return;
-
-                float position = dragStartPosition + (e.X - dragStartX) / travel;
-                if (position < 0f)
-                    position = 0f;
-                if (position > 1f)
-                    position = 1f;
-
-                renderer.SliderPosition = position;
-                Invalidate(renderer.SliderBounds);
-                return;
+                renderer.HoverScopeSegment = segment;
+                Invalidate(renderer.ScopeBounds);
             }
-
-            SetHover(renderer.HitTest(e.Location));
         }
 
         protected override void OnMouseLeave(EventArgs e)
         {
             base.OnMouseLeave(e);
-            if (!sliderDragging)
-                SetHover(AluHitTarget.None);
+            SetHover(AluHitTarget.None);
+            if (renderer.HoverScopeSegment != -1)
+            {
+                renderer.HoverScopeSegment = -1;
+                Invalidate(renderer.ScopeBounds);
+            }
         }
 
         private void SetHover(AluHitTarget target)
@@ -138,12 +137,11 @@ namespace KeyboardLock.Alu
 
             hoverTarget = target;
             animator.AnimateTo(AluAnimator.ChannelHoverMain,
-                target == AluHitTarget.MainButton ? 1f : 0f, 100, AluEase.EaseOutCubic);
+                target == AluHitTarget.Dial ? 1f : 0f, 100, AluEase.EaseOutCubic);
             animator.AnimateTo(AluAnimator.ChannelHoverMinimize,
                 target == AluHitTarget.Minimize ? 1f : 0f, 100, AluEase.EaseOutCubic);
             animator.AnimateTo(AluAnimator.ChannelHoverClose,
                 target == AluHitTarget.CloseToTray ? 1f : 0f, 100, AluEase.EaseOutCubic);
-
             UpdateCursor(target);
         }
 
@@ -158,7 +156,6 @@ namespace KeyboardLock.Alu
 
             if (target == AluHitTarget.TitleBar)
             {
-                // 交给系统原生移动循环，行为与拖动标题栏一致。
                 Raise(DragRequested);
                 return;
             }
@@ -166,22 +163,10 @@ namespace KeyboardLock.Alu
             if (!renderer.IsInteractive(target))
                 return;
 
-            if (target == AluHitTarget.SliderBay)
-            {
-                sliderDragging = true;
-                dragStartX = e.X;
-                dragStartPosition = renderer.SliderPosition;
-                renderer.DraggingSlider = true;
-                animator.SetImmediate(AluAnimator.ChannelSlider, renderer.SliderPosition);
-                Capture = true;
-                Invalidate(renderer.SliderBounds);
-                return;
-            }
-
             pressedTarget = target;
             Capture = true;
 
-            if (target == AluHitTarget.MainButton)
+            if (target == AluHitTarget.Dial)
                 animator.AnimateTo(AluAnimator.ChannelPressMain, 1f, 70, AluEase.EaseOutCubic);
         }
 
@@ -191,34 +176,6 @@ namespace KeyboardLock.Alu
 
             if (e.Button != MouseButtons.Left)
                 return;
-
-            if (sliderDragging)
-            {
-                float position = renderer.SliderPosition;
-                int moved = Math.Abs(e.X - dragStartX);
-                // 先只结束拖拽，不预先回弹；是否翻转/回弹由下面唯一分支决定，避免两次反向动画。
-                EndSliderDrag(false);
-
-                if (moved < 4)
-                {
-                    // 点在导轨上但没拖动：等同点击模块切换。
-                    Raise(ToggleRequested);
-                    return;
-                }
-
-                bool wantLocked = position >= 0.5f;
-                bool isLocked = state == AluPanelState.Locked;
-                if (wantLocked != isLocked)
-                {
-                    Raise(ToggleRequested);
-                }
-                else
-                {
-                    animator.AnimateTo(AluAnimator.ChannelSlider,
-                        wantLocked ? 1f : 0f, 180, AluEase.EaseOutCubic);
-                }
-                return;
-            }
 
             AluHitTarget target = renderer.HitTest(e.Location);
             AluHitTarget released = pressedTarget;
@@ -236,9 +193,17 @@ namespace KeyboardLock.Alu
                 case AluHitTarget.CloseToTray:
                     Raise(CloseToTrayRequested);
                     break;
-                case AluHitTarget.ToggleModule:
-                case AluHitTarget.MainButton:
+                case AluHitTarget.Dial:
                     Raise(ToggleRequested);
+                    break;
+                case AluHitTarget.ScopeBuiltIn:
+                    RaiseScope(LockPolicy.LockMode.BuiltInOnly);
+                    break;
+                case AluHitTarget.ScopeAll:
+                    RaiseScope(LockPolicy.LockMode.AllKeyboards);
+                    break;
+                case AluHitTarget.ScopeExternal:
+                    RaiseScope(LockPolicy.LockMode.ExternalOnly);
                     break;
             }
         }
@@ -246,28 +211,8 @@ namespace KeyboardLock.Alu
         protected override void OnMouseCaptureChanged(EventArgs e)
         {
             base.OnMouseCaptureChanged(e);
-
             if (!Capture)
-            {
-                if (sliderDragging)
-                    EndSliderDrag(true);
                 ClearPressedState();
-            }
-        }
-
-        private void EndSliderDrag(bool scheduleSnap)
-        {
-            sliderDragging = false;
-            renderer.DraggingSlider = false;
-            if (Capture)
-                Capture = false;
-            Invalidate(renderer.SliderBounds);
-
-            if (scheduleSnap)
-            {
-                float target = state == AluPanelState.Locked ? 1f : 0f;
-                animator.AnimateTo(AluAnimator.ChannelSlider, target, 180, AluEase.EaseOutCubic);
-            }
         }
 
         private void ClearPressedState()
@@ -279,28 +224,27 @@ namespace KeyboardLock.Alu
 
         private void OnAnimatorFrame()
         {
-            float slider = animator.GetValue(AluAnimator.ChannelSlider);
-            float hoverMain = animator.GetValue(AluAnimator.ChannelHoverMain);
-            float pressMain = animator.GetValue(AluAnimator.ChannelPressMain);
+            float lockProgress = animator.GetValue(AluAnimator.ChannelSlider);
+            float dialHover = animator.GetValue(AluAnimator.ChannelHoverMain);
+            float dialPress = animator.GetValue(AluAnimator.ChannelPressMain);
             float hoverMinimize = animator.GetValue(AluAnimator.ChannelHoverMinimize);
             float hoverClose = animator.GetValue(AluAnimator.ChannelHoverClose);
 
-            bool sliderChanged = slider != renderer.SliderPosition;
-            bool mainChanged = hoverMain != renderer.HoverMain || pressMain != renderer.PressMain;
-            bool windowKeysChanged = hoverMinimize != renderer.HoverMinimize || hoverClose != renderer.HoverClose;
+            bool dialChanged = lockProgress != renderer.LockProgress
+                || dialHover != renderer.DialHover
+                || dialPress != renderer.DialPress;
+            bool windowsChanged = hoverMinimize != renderer.HoverMinimize
+                || hoverClose != renderer.HoverClose;
 
-            renderer.SliderPosition = slider;
-            renderer.HoverMain = hoverMain;
-            renderer.PressMain = pressMain;
+            renderer.LockProgress = lockProgress;
+            renderer.DialHover = dialHover;
+            renderer.DialPress = dialPress;
             renderer.HoverMinimize = hoverMinimize;
             renderer.HoverClose = hoverClose;
 
-            // 只失效本次真正变化的动态区域，避免 120fps 动画期间无条件整板重绘。
-            if (sliderChanged)
-                Invalidate(renderer.SliderBounds);
-            if (mainChanged)
-                Invalidate(renderer.MainButtonBounds);
-            if (windowKeysChanged)
+            if (dialChanged)
+                Invalidate(renderer.DialBounds);
+            if (windowsChanged)
                 Invalidate(renderer.WindowControlsBounds);
         }
 
@@ -317,7 +261,8 @@ namespace KeyboardLock.Alu
                 breathPhase -= 1f;
 
             renderer.LedBreath = (float)(0.5 - 0.5 * Math.Cos(breathPhase * Math.PI * 2.0));
-            Invalidate(renderer.StatusBounds);
+            Invalidate(renderer.DialBounds);
+            Invalidate(renderer.ScopeBounds);
         }
 
         private void UpdateBreathTimer()
@@ -334,8 +279,6 @@ namespace KeyboardLock.Alu
 
             if (!Visible)
             {
-                // 隐藏入托盘：把所有活动补间收敛到终值并立刻停表（归还 timeEndPeriod(1)），
-                // 再释放大块静态位图；再次显示时在首帧按需重建。
                 breathTimer.Stop();
                 animator.SnapToTargets();
                 renderer.LedBreath = 0f;
@@ -355,13 +298,12 @@ namespace KeyboardLock.Alu
                 case AluHitTarget.TitleBar:
                     Cursor = Cursors.SizeAll;
                     break;
-                case AluHitTarget.SliderBay:
-                    Cursor = Cursors.SizeWE;
-                    break;
+                case AluHitTarget.Dial:
                 case AluHitTarget.Minimize:
                 case AluHitTarget.CloseToTray:
-                case AluHitTarget.ToggleModule:
-                case AluHitTarget.MainButton:
+                case AluHitTarget.ScopeBuiltIn:
+                case AluHitTarget.ScopeAll:
+                case AluHitTarget.ScopeExternal:
                     Cursor = Cursors.Hand;
                     break;
                 default:
@@ -388,6 +330,13 @@ namespace KeyboardLock.Alu
         {
             if (handler != null)
                 handler(this, EventArgs.Empty);
+        }
+
+        private void RaiseScope(LockPolicy.LockMode mode)
+        {
+            Action<LockPolicy.LockMode> handler = ScopeRequested;
+            if (handler != null)
+                handler(mode);
         }
     }
 }

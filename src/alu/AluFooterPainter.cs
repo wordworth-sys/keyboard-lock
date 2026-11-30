@@ -4,8 +4,7 @@ using System.Drawing;
 namespace KeyboardLock.Alu
 {
     /// <summary>
-    /// 页脚：MacBook 孤岛式 Ctrl + Alt + U 键帽与右侧蚀刻说明。
-    /// 键帽不做"贴纸式"白色顶面，而是用柔和内斜面与底部收边表现微凹指腹曲面。
+    /// 方案 B 底部：Ctrl + Alt + U 三颗 MacBook 孤岛键帽整体水平居中，无右侧多余文字。
     /// </summary>
     internal static class AluFooterPainter
     {
@@ -25,16 +24,15 @@ namespace KeyboardLock.Alu
             float altWidth = KeycapWidth(g, m, fonts, "Alt");
             float uWidth = KeycapWidth(g, m, fonts, "U");
 
-            float x = m.Footer.Left;
+            float wells = (ctrlWidth + WellPadding + altWidth + WellPadding + uWidth + WellPadding) * s;
+            float total = wells + PlusWidth * 2f * s + GroupGap * 4f * s;
+            float x = m.Footer.Left + (m.Footer.Width - total) / 2f;
 
             x = DrawKey(g, m, fonts, x, wellY, ctrlWidth, "Ctrl");
             x = DrawPlus(g, m, fonts, x, wellY);
             x = DrawKey(g, m, fonts, x, wellY, altWidth, "Alt");
             x = DrawPlus(g, m, fonts, x, wellY);
             DrawKey(g, m, fonts, x, wellY, uWidth, "U");
-
-            AluText.Draw(g, "关闭窗口后仍在托盘运行", fonts.NoteLabel, AluPalette.EngravedNote, m.EngravedNote,
-                AluTextAlign.Right, 0f, AluPalette.EngravedNoteShadow, 1f * s);
         }
 
         private static float KeycapWidth(Graphics g, AluMetrics m, AluFonts fonts, string label)
@@ -69,7 +67,6 @@ namespace KeyboardLock.Alu
                 AluPalette.KeycapStops, AluPalette.KeycapPositions);
             AluSurface.DrawInnerTopLight(g, cap, m.KeycapRadiusPx, AluPalette.KeycapTopLight, 1.1f * s);
 
-            // 微凹指腹曲面：内缩 3px 的柔和暗带 + 底部一道极细反光，替代整块白色贴面。
             RectangleF dish = new RectangleF(
                 cap.X + 3f * s,
                 cap.Y + 2.5f * s,

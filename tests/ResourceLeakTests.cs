@@ -103,17 +103,17 @@ internal static class ResourceLeakTests
 
     private static void PanelCycle()
     {
-        Size size = new Size(400, 264);
+        Size size = new Size(288, 308);
         using (AluPanelRenderer renderer = new AluPanelRenderer())
         using (Bitmap bitmap = new Bitmap(size.Width, size.Height, PixelFormat.Format32bppPArgb))
         using (Graphics graphics = Graphics.FromImage(bitmap))
         {
             renderer.State = AluPanelState.Locked;
-            renderer.SliderPosition = 0.35f;
-            renderer.HoverMain = 0.6f;
+            renderer.LockProgress = 0.35f;
+            renderer.DialHover = 0.6f;
             renderer.LedBreath = 0.5f;
             renderer.Draw(graphics, size, new Rectangle(Point.Empty, size));
-            renderer.Draw(graphics, size, renderer.MainButtonBounds);
+            renderer.Draw(graphics, size, renderer.DialBounds);
         }
     }
 

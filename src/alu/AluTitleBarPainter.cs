@@ -22,10 +22,10 @@ namespace KeyboardLock.Alu
             AluSurface.DrawBottomBand(g, slot, m.WinSlotRadiusPx, AluPalette.WinSlotBorderBottom, 1f * s, 0.5f * s);
         }
 
-        public static void DrawTitle(Graphics g, AluMetrics m, AluFonts fonts, AluPanelState state)
+        public static void DrawTitle(Graphics g, AluMetrics m, AluFonts fonts)
         {
-            string title = state == AluPanelState.Locked ? "键盘锁 · 已锁定" : "键盘锁";
-            AluText.Draw(g, title, fonts.Title, AluPalette.TitleText, m.WindowTitle,
+            // 方案 B：标题栏恒定为「键盘锁」，锁态只由中央圆键表达。
+            AluText.Draw(g, "键盘锁", fonts.Title, AluPalette.TitleText, m.WindowTitle,
                 AluTextAlign.Center, 0f, AluPalette.TitleTextShadow, 1f * m.Scale);
         }
 

@@ -246,6 +246,11 @@ internal static class RawDeviceManagerTests
     private static void TestRingNegativeSkew()
     {
         RawEventRing ring = new RawEventRing();
+        ring.Push(0x41, 0x1E, false, LockPolicy.RawKeyboardKind.BuiltIn, 1001);
+        Check(ring.Find(0x41, 0x1E, false, 1000, 40) == LockPolicy.RawKeyboardKind.BuiltIn,
+            "raw event 1ms later than hook must still match");
+
+        ring.Clear();
         ring.Push(0x41, 0x1E, false, LockPolicy.RawKeyboardKind.BuiltIn, 1005);
         Check(ring.Find(0x41, 0x1E, false, 1000, 40) == LockPolicy.RawKeyboardKind.BuiltIn,
             "raw event 5ms later than hook must still match");

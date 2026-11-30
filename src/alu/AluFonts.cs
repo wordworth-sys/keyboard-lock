@@ -4,40 +4,30 @@ using System.Drawing;
 namespace KeyboardLock.Alu
 {
     /// <summary>
-    /// 面板字体集：把设计稿的像素字号换算成 GDI+ 字号。
-    ///
-    /// 字号用 GraphicsUnit.Pixel 而不是 Point：Point 会被系统 DPI 再缩放一次，
-    /// 与布局缩放叠加后文字会偏大。像素单位则完全由布局缩放决定，
-    /// 界面在任何 DPI 下都与设计稿等比。
+    /// 方案 B 面板字体集：像素单位，完全由布局缩放决定，保证 100% / 125% / 150% / 200% 等比。
     /// </summary>
     internal sealed class AluFonts : IDisposable
     {
         private const string UiFamily = "Microsoft YaHei UI";
-        private const string MonoFamily = "Consolas";
 
-        public readonly Font Title;       // 13px 粗体
-        public readonly Font StatusCn;    // 16px 粗体
-        public readonly Font StatusSub;   // 10.5px 常规
-        public readonly Font RailLabel;   // 9px 粗体等宽
-        public readonly Font ThumbLabel;  // 11px 粗体等宽
-        public readonly Font MainLabel;   // 15.5px 粗体
-        public readonly Font KeyLabel;    // 10.5px 粗体（Segoe UI，键帽密度更接近 Mac）
-        public readonly Font NoteLabel;   // 10.5px 常规
+        public readonly Font Title;         // 13px 粗体：恒定「键盘锁」
+        public readonly Font DialLabel;     // 13.5px 粗体：点击锁定
+        public readonly Font DialLocked;    // 15px 粗体：已锁定
+        public readonly Font DialDisabled;  // 13.5px 粗体：不可用
+        public readonly Font ScopeLabel;    // 10.5px 粗体：内置 / 全部 / 外接
+        public readonly Font KeyLabel;      // 10.5px 粗体：Ctrl / Alt / U
 
-        /// <summary>按当前缩放比例创建字体集。</summary>
         public AluFonts(float scale)
         {
             if (scale <= 0f)
                 scale = 1f;
 
             Title = Make(UiFamily, 13f, FontStyle.Bold, scale);
-            StatusCn = Make(UiFamily, 16f, FontStyle.Bold, scale);
-            StatusSub = Make(UiFamily, 10.5f, FontStyle.Regular, scale);
-            RailLabel = Make(MonoFamily, 9f, FontStyle.Bold, scale);
-            ThumbLabel = Make(MonoFamily, 11f, FontStyle.Bold, scale);
-            MainLabel = Make(UiFamily, 15.5f, FontStyle.Bold, scale);
+            DialLabel = Make(UiFamily, 13.5f, FontStyle.Bold, scale);
+            DialLocked = Make(UiFamily, 15f, FontStyle.Bold, scale);
+            DialDisabled = Make(UiFamily, 13.5f, FontStyle.Bold, scale);
+            ScopeLabel = Make(UiFamily, 10.5f, FontStyle.Bold, scale);
             KeyLabel = Make("Segoe UI", 10.5f, FontStyle.Bold, scale);
-            NoteLabel = Make(UiFamily, 10.5f, FontStyle.Regular, scale);
         }
 
         private static Font Make(string family, float cssPixels, FontStyle style, float scale)
@@ -48,13 +38,11 @@ namespace KeyboardLock.Alu
         public void Dispose()
         {
             DisposeFont(Title);
-            DisposeFont(StatusCn);
-            DisposeFont(StatusSub);
-            DisposeFont(RailLabel);
-            DisposeFont(ThumbLabel);
-            DisposeFont(MainLabel);
+            DisposeFont(DialLabel);
+            DisposeFont(DialLocked);
+            DisposeFont(DialDisabled);
+            DisposeFont(ScopeLabel);
             DisposeFont(KeyLabel);
-            DisposeFont(NoteLabel);
         }
 
         private static void DisposeFont(Font font)

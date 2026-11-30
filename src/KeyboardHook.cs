@@ -987,7 +987,7 @@ internal static class KeyboardHook
         if (rawRing.TryFind(vk, scanCode, isUp, now, RawMatchWindowMs, out kind))
             return kind;
 
-        // 兜底同样用同一 tick，并用有符号差值容忍 ±20ms 的微小正负偏移。
+        // 兜底同样用同一 tick，并用有符号差值容忍 ±120ms 的正负偏移与 49.7 天回绕。
         int scan = scanCode & 0xFF;
         if (scan != 0 && lastKindSeen[scan])
         {
@@ -1005,6 +1005,21 @@ internal static class KeyboardHook
         if ((flags & LLKHF_INJECTED) != 0)
             return LockPolicy.RawKeyboardKind.Virtual;
         return ResolveKind(vk, scanCode, isUp);
+    }
+
+    internal static void SeedScanFallbackForTest(int scanCode, LockPolicy.RawKeyboardKind kind)
+    {
+        int scan = scanCode & 0xFF;
+        if (scan == 0)
+            return;
+        lastKindByScan[scan] = kind;
+        lastKindTick[scan] = Environment.TickCount;
+        lastKindSeen[scan] = true;
+    }
+
+    internal static void ClearScanFallbackForTest()
+    {
+        Array.Clear(lastKindSeen, 0, lastKindSeen.Length);
     }
 
     private static void OnDeviceListChanged()

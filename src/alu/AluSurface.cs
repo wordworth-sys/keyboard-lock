@@ -119,15 +119,6 @@ namespace KeyboardLock.Alu
                 g.DrawPath(pen, path);
         }
 
-        /// <summary>把后续绘制限制在圆角区域内；仅用于非临界装饰，圆角部件本身禁止使用。</summary>
-        public static GraphicsState ClipRounded(Graphics g, RectangleF r, float radius)
-        {
-            GraphicsState state = g.Save();
-            using (GraphicsPath path = RoundedPath(r, radius))
-                g.SetClip(path, CombineMode.Intersect);
-            return state;
-        }
-
         /// <summary>竖直多段渐变（单把画刷 ColorBlend 插值，避免多段重叠接缝与重复创建画刷）。</summary>
         public static void FillVerticalGradient(Graphics g, RectangleF r, Color[] stops, float[] positions)
         {

@@ -61,23 +61,6 @@ namespace KeyboardLock.Alu
                 AluSurface.DrawRounded(g, border, radius, pen);
         }
 
-        /// <summary>
-        /// 凹槽模块的外框（静态层）：滑块槽与状态窗共用的深色下沉面板。
-        /// </summary>
-        public static void DrawRecessedModule(Graphics g, AluMetrics m)
-        {
-            RectangleF module = m.Module;
-            float s = m.Scale;
-
-            AluSurface.FillRoundedVerticalGradient(g, module, m.ModuleRadiusPx,
-                AluPalette.ModuleStops, AluPalette.TwoStopPositions);
-
-            AluSurface.DrawInnerShadowTop(g, module, m.ModuleRadiusPx, AluPalette.ShadowStrong, 9f * s);
-
-            AluSurface.DrawTopBand(g, module, m.ModuleRadiusPx, AluPalette.ModuleBorderTop, 1.2f * s, 0.6f * s);
-            AluSurface.DrawBottomBand(g, module, m.ModuleRadiusPx, AluPalette.ModuleBorderBottom, 1.2f * s, 0.6f * s);
-        }
-
         private static void DrawTopHighlight(Graphics g, RectangleF chassis, float radius)
         {
             // 顶部漫反射柔光：只在顶部 56% 高度内线性渐隐，避免径向高光在宽面板上形成过曝白团。

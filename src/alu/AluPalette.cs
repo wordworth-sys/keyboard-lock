@@ -206,6 +206,61 @@ namespace KeyboardLock.Alu
         public static readonly float[] KeycapPositions = { 0f, 0.70f, 1f };
         public static readonly Color[] KeycapFaceStops = { KeycapFaceTop, KeycapFaceBottom };
 
+        // ---- 方案 B：同心圆电源拨盘 ----
+        public static readonly Color DialGrooveTop = Html("#20252C");
+        public static readonly Color DialGrooveBottom = Html("#3A414B");
+        public static readonly Color DialGrooveInnerShadow = Alpha("#000000", 0.85);
+        public static readonly Color DialGrooveLip = Alpha("#FFFFFF", 0.42);
+
+        public static readonly Color RingGreenGroove = Html("#0A4A33");
+        public static readonly Color RingGreen = Html("#10B981");
+        public static readonly Color RingGreenInner = Html("#A7F3D0");
+        public static readonly Color RingRedGroove = Html("#5E1212");
+        public static readonly Color RingRed = Html("#EF4444");
+        public static readonly Color RingRedInner = Html("#FECACA");
+        public static readonly Color RingAmberGroove = Html("#5A2A05");
+        public static readonly Color RingAmber = Html("#F59E0B");
+        public static readonly Color RingAmberInner = Html("#FEF3C7");
+
+        public static readonly Color DialMetalTop = Html("#F4F7FB");
+        public static readonly Color DialMetalUpper = Html("#D8DFE8");
+        public static readonly Color DialMetalMid = Html("#B4BFCE");
+        public static readonly Color DialMetalBottom = Html("#9AA6B7");
+        public static readonly Color DialMetalEdge = Html("#737C88");
+        public static readonly Color DialMetalHighlight = Alpha("#FFFFFF", 0.95);
+        public static readonly Color DialMetalShadow = Alpha("#000000", 0.38);
+
+        public static readonly Color DialText = Html("#38414E");
+        public static readonly Color DialTextShadow = Alpha("#FFFFFF", 0.92);
+        public static readonly Color DialLockedText = Html("#C8231A");
+        public static readonly Color DialLockedTextShadow = Alpha("#FFF5F3", 0.90);
+        public static readonly Color DialDisabledText = Html("#6B7280");
+        public static readonly Color DialIcon = Html("#343C48");
+        public static readonly Color DialLockedIcon = Html("#4B1416");
+        public static readonly Color DialKeyhole = Html("#EF4444");
+        public static readonly Color DialWarmEdge = Alpha("#FF8E7A", 0.38);
+
+        // ---- 方案 B：三段药丸范围拨钮 ----
+        public static readonly Color ScopeShellTop = Html("#8C95A2");
+        public static readonly Color ScopeShellBottom = Html("#C8CFD9");
+        public static readonly Color ScopeShellBorder = Html("#5B636F");
+        public static readonly Color ScopeShellLip = Alpha("#FFFFFF", 0.88);
+        public static readonly Color ScopeSelectedTop = Html("#AEB9C8");
+        public static readonly Color ScopeSelectedBottom = Html("#D6DEE8");
+        public static readonly Color ScopeSelectedInnerShadow = Alpha("#0F172A", 0.34);
+        public static readonly Color ScopeUnselectedTop = Html("#F6F8FB");
+        public static readonly Color ScopeUnselectedMid = Html("#E1E7EF");
+        public static readonly Color ScopeUnselectedBottom = Html("#CBD3DE");
+        public static readonly Color ScopeUnselectedBorder = Html("#6A727E");
+        public static readonly Color ScopeTextSelected = Html("#1D232B");
+        public static readonly Color ScopeTextUnselected = Html("#4B5563");
+        public static readonly Color ScopeDotGreen = Html("#10B981");
+        public static readonly Color ScopeDotRed = Html("#EF4444");
+        public static readonly Color ScopeHoverTint = Alpha("#FFFFFF", 0.30);
+
+        public static readonly Color[] ScopeSelectedStops = { ScopeSelectedTop, ScopeSelectedBottom };
+        public static readonly Color[] ScopeUnselectedStops = { ScopeUnselectedTop, ScopeUnselectedMid, ScopeUnselectedBottom };
+
         // ---- 顶部悬浮胶囊 OSD ----
         public static readonly Color OsdShellTop = Alpha("#F6F8FB", 0.94);
         public static readonly Color OsdShellBottom = Alpha("#DCE2EB", 0.92);

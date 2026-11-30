@@ -133,10 +133,22 @@ internal static class ProbeWatchdogTests
 
     private static void TestInjectedClassification()
     {
-        Check(KeyboardHook.ResolveEventKind(0x10, 0x41, 0x1E, false) == LockPolicy.RawKeyboardKind.Virtual,
-            "injected keydown must be Virtual");
-        Check(KeyboardHook.ResolveEventKind(0x10 | 0x80, 0x41, 0x1E, true) == LockPolicy.RawKeyboardKind.Virtual,
-            "injected keyup must be Virtual");
+        KeyboardHook.ClearScanFallbackForTest();
+        try
+        {
+            KeyboardHook.SeedScanFallbackForTest(0x1E, LockPolicy.RawKeyboardKind.BuiltIn);
+            Check(KeyboardHook.ResolveEventKind(0x00, 0x41, 0x1E, false) == LockPolicy.RawKeyboardKind.BuiltIn,
+                "seeded physical scan fallback must resolve to BuiltIn for non-injected key");
+            Check(KeyboardHook.ResolveEventKind(0x10, 0x41, 0x1E, false) == LockPolicy.RawKeyboardKind.Virtual,
+                "injected keydown must bypass physical scan fallback and be Virtual");
+            Check(KeyboardHook.ResolveEventKind(0x10 | 0x80, 0x41, 0x1E, true) == LockPolicy.RawKeyboardKind.Virtual,
+                "injected keyup must bypass physical scan fallback and be Virtual");
+        }
+        finally
+        {
+            KeyboardHook.ClearScanFallbackForTest();
+        }
+
         Check(KeyboardHook.ResolveEventKind(0x00, 0x41, 0x1E, false) == LockPolicy.RawKeyboardKind.Unknown,
             "non-injected key without raw event must stay Unknown");
     }

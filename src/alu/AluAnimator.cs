@@ -5,7 +5,7 @@ using System.Windows.Forms;
 
 namespace KeyboardLock.Alu
 {
-    /// <summary>动画缓动类型。EaseOutBack 带轻微过冲，用于滑块吸附与胶囊滑出。</summary>
+    /// <summary>动画缓动类型。EaseOutBack 带轻微过冲，用于胶囊滑出。</summary>
     internal enum AluEase
     {
         Linear,
@@ -180,6 +180,15 @@ namespace KeyboardLock.Alu
 
             AluTween tween = tweens[channel];
             float from = tween.Active ? tween.Evaluate(now) : tween.Value;
+
+            if (Math.Abs(from - target) < 0.0001f)
+            {
+                bool changed = tween.Active || tween.Value != target;
+                SetImmediate(channel, target);
+                if (changed)
+                    RaiseFrame();
+                return;
+            }
 
             tween.From = from;
             tween.To = target;

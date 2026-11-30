@@ -39,7 +39,7 @@
 | **Sprint 4** | `[x] 完成` | 早年苹果拟物 CNC 铝合金 UI 重构 + 视觉多轮精修 | 渲染测试 13/13（含 OSD/DPI）；`--export-png` 导出 20 张全状态图；4 轮看图修复 CJK 度量、LED 灯座、键帽贴纸感、滑块投影与 LOCK 组居中 | `8876a75` |
 | **Sprint 5** | `[x] 完成` | `AluAnimator.cs` 120fps 引擎 + 静态缓存 + 托盘低内存审计 | 面板 p95 2.18ms / OSD p95 1.58ms（600×396 / 444×102）；静态缓存重建 19.46ms；隐藏后 WS 0.57~0.95MB、待机 CPU 0%；480 次渲染循环 GDI 18→18、USER 14→14 | `7d89981` |
 | **Sprint 6** | `[x] 完成` | 暴力混沌测试 + 7 天等效压测（2 轮全绿）+ `v3.0.0` 收口 | 100 万按键 44.8/43.2ns、0 残留；7 天等效 2 轮全绿：GDI/USER 0 增长、heap 0.03%/-0.01%、private -0.09%/-0.53%、p95 1.089/1.098ms；dist v3.0.0.0 | `746556e` |
-| **v3.0.1** | `[x] 完成` | 9 项独立审查缺陷定点清零 + 专项回归 + 2 轮全量压测 | 时钟偏移/回绕、OSD 刷新、RID_DEVICE_INFO、局部失效/隐藏停表/拖拽、OSD 重定位、圆角高光、注入键、任务管理器退出全部修复；50/12/12/25/4/15 门禁全绿；2 轮压测 GDI/USER 0/0、p95 1.222/1.247ms | `b3483d8` |
+| **v3.0.1** | `[x] 完成` | 9 项独立审查缺陷定点清零 + 专项回归 + 2 轮全量压测 | 时钟偏移/回绕、OSD 刷新、RID_DEVICE_INFO、局部失效/隐藏停表/拖拽、OSD 重定位、圆角高光、注入键、任务管理器退出全部修复；50/12/12/25/16 门禁全绿（Hook 集成 9 项断言 / 无交互桌面或 UIPI 下为 `SKIPPED (headless/UIPI)`）；2 轮压测 GDI/USER 0/0、p95 1.222/1.247ms | `b3483d8` |
 
 ---
 
@@ -55,7 +55,7 @@
 ---
 
 ## 最终红队复审（Sprint 2–6）与返工
-- **P1（已修）**：`OnLockStateChanged` 未调用 `RefreshOsd`，正常锁/解路径 OSD 胶囊从未创建。现在状态变更末尾统一刷新 OSD。
+- **P1（已修）**：`OnLockStateChanged` 未调用 `RefreshOsd`，正常锁/解路径 OSD 胶囊从未创建。现在状态变更末尾统一刷新 OSD。（注：Sprint 6 实为漏改，已于 v3.0.1 补齐）
 - **P1（已修）**：`ReinstallHook` 成功分支未重算拓扑与范围；睡眠/坞站变化后 Auto 可能停留在旧 `BuiltInOnly`，Raw Input 重装失败时会把 Unknown 全部放行形成假锁。现在重装后 `RefreshTopology + ApplyScope`。
 - **P2（已修）**：`RawDeviceManager` 的 `external` 物理计数与 `externalCount`（含虚拟）比较错误导致有虚拟键盘时每次刷新误报变更；改为合并值比较。
 - **P2（已修）**：OSD 呼吸值被 `ComposeAndUpdate` 的线性相位覆盖；删除覆盖，`OnBreathTick` 成为唯一驱动，并在每次显示时重置相位。
@@ -69,23 +69,51 @@
 
 | # | 级别 | 缺陷 | 修复位置 | 回归验证 |
 | :--- | :--- | :--- | :--- | :--- |
-| 1 | P0 | `WM_INPUT` 用 `Environment.TickCount`、钩子用 `KBDLLHOOKSTRUCT.time`，负偏移导致 Raw 匹配几乎全丢，`BuiltInOnly` 假锁 | `src/KeyboardHook.cs:979`（ResolveKind 统一 TickCount）、`:1036`（flags/isUp）、`:1052`；`src/RawDeviceManager.cs:490`（有符号 ±40ms） | RawDevice R24/R25：ts 比 now 晚 1/20/41ms、49.7 天回绕正负边界 |
-| 2 | P0 | `OnLockStateChanged()` 漏调 `RefreshOsd()`，锁/解不弹胶囊 | `src/KeyboardLock.cs:757` | 代码链路复核；锁/解/热键/口令/OSD 按钮均汇入该方法 |
+| 1 | P0 | `WM_INPUT` 用 `Environment.TickCount`、钩子用 `KBDLLHOOKSTRUCT.time`，负偏移导致 Raw 匹配几乎全丢，`BuiltInOnly` 假锁 | `src/KeyboardHook.cs:979`（ResolveKind 统一 TickCount）、`:990-996`（120ms 兜底 ±120ms）、`:1036`（flags/isUp）、`:1052`；`src/RawDeviceManager.cs:490`（Raw 匹配 ±40ms） | RawDevice R24/R25：ts 比 now 晚 1/5/20/41ms、49.7 天回绕正负边界 |
+| 2 | P0 | `OnLockStateChanged()` 漏调 `RefreshOsd()`，锁/解不弹胶囊 | `src/KeyboardLock.cs:761` | 代码链路复核；锁/解/热键/口令/OSD 按钮均汇入该方法 |
 | 3 | P1 | `RID_DEVICE_INFO` 未写 `cbSize` 且 Type/SubType 偏移错（4/8 → 8/12） | `src/RawDeviceManager.cs:348-362` | 真机枚举回归 + 编译零警告 |
-| 4 | P1 | 动画整板失效、隐藏后残余动画空跑、拖拽松手两次反向调度 | `src/AluPanelView.cs:197-219`（唯一分支）、`:280-304`（按通道失效）、`:337-342`（SnapToTargets）；`src/alu/AluAnimator.cs:137/143` | E4：SnapToTargets 收敛终值、`IsClockRunning=false` |
+| 4 | P1 | 动画整板失效、隐藏后残余动画空跑、拖拽松手两次反向调度 | `src/AluPanelView.cs:225-250`（按通道失效）、`:279-285`（SnapToTargets）；`src/alu/AluAnimator.cs:143` | E4：SnapToTargets 收敛终值、`IsClockRunning=false` |
 | 5 | P1 | OSD 已可见时重复触发不刷新跨屏坐标/内容 | `src/AluOsdForm.cs:187/206/209-213` | O4 多屏/150% 坐标纯函数；OSD 导出回归 |
-| 6 | P2 | 滑块 `EaseOutBack` 过冲被 `[0,1]` 截断产生空帧 | `src/AluPanelView.cs:79/218/269` 改 `EaseOutCubic` | 渲染/性能门禁 + 压测 |
-| 7 | P2 | 主键顶部高光矩形裁剪在圆角外溢出 | `src/alu/AluMainButtonPainter.cs:129-158` 离屏高光 + `TextureBrush` 沿 `RoundedPath` 填充 | T7：100%/150% 左右圆角外侧 G<180 |
+| 6 | P2 | 滑块 `EaseOutBack` 过冲被 `[0,1]` 截断产生空帧 | `src/AluPanelView.cs:66`（方案 B 圆盘下沉统一 `EaseOutCubic`，旧滑块已删除） | 渲染/性能门禁 + 压测 |
+| 7 | P2 | 主键顶部高光矩形裁剪在圆角外溢出 | 旧主键绘制已删除；方案 B 全部高光/光晕/内阴影均沿矢量路径或预渲染位图，`src` 内不再有圆角部件 `SetClip` | T7：100%/150% 左右圆角外侧 G<180 |
 | 8 | P2 | 软件注入键被物理扫描码兜底误判为内置 | `src/KeyboardHook.cs:1003-1008`（`LLKHF_INJECTED` → Virtual） | H12：注入 DOWN/UP 均 Virtual，未注入保持 Unknown |
-| 9 | P2 | 任务管理器关闭不退进程 | `src/KeyboardLock.cs:796-801` 恢复 `TaskManagerClosing` | 代码复核；`UserClosing` 仍收托盘 |
+| 9 | P2 | 任务管理器关闭不退进程 | `src/KeyboardLock.cs:800-803` 恢复 `TaskManagerClosing` | 代码复核；`UserClosing` 仍收托盘 |
 
 **v3.0.1 实测（最终代码）**
 - `build.ps1`、`dotnet build -c Release`：0 警告 0 错误
-- 单元/集成门禁：`50 / 12 / 12 / 25 / 4 / 15` 全绿 + 性能 + GDI/USER 泄漏全绿
+- 单元/集成门禁：`50 / 12 / 12 / 25 / 16` 全绿 + Hook 集成 9 项断言（无交互桌面或 UIPI 下明确输出 `SKIPPED (headless/UIPI)`）+ 性能 + GDI/USER 泄漏全绿
 - 压测第 1 轮：1M 按键 `50.8ns/event`、0 残留；7 天帧 p95 `1.222ms`；GDI/USER `0/0`；heap `+0.03%`；private `-0.09%`；耗时 `86.1s`
 - 压测第 2 轮：1M 按键 `42.5ns/event`、0 残留；7 天帧 p95 `1.247ms`；GDI/USER `0/0`；heap `+0.03%`；private `-0.08%`；耗时 `87.7s`
 - 两轮均完成 20,160 探针 / 504 模拟失联 / 1,400 锁切换 / 100,000 帧
 - `dist/KeyboardLock.exe`：`326,656 B` / `3.0.1.0`
+
+**v3.0.1 审查收口补充修复与测试强化**
+- `AluAnimator.AnimateToAt`：目标值未变化时直接收敛短路并免启 8ms 定时器（同步修正 `AluEase` 注释）
+- `AluPanelView`：隐藏入托盘期间切换锁定态直接收敛终值不唤醒定时器；`EndSliderDrag` 先把当前拖拽位置同步到 `animator`，防止松手回弹或翻转时首帧闪回拖拽前起点
+- `KeyboardLockForm`：`OnHookWatchTick` 线程死亡清锁时同步刷新常驻 OSD；新增 `OnFormClosed` 确保静默启动在 `TaskManagerClosing` / `WindowsShutDown` 时结束消息循环
+- 测试强化：`R24` 补全 `1/5/20/41ms`；`H12` 先注入扫描码兜底冲突再测注入键；`T7` 覆盖 `Locked`/`Unlocked` 双态；`E5` 覆盖已到位不启表（`AluRenderTests` 增至 16 项）
+
+---
+
+### 方案 B 视觉重构（v3.0.1 追加）
+- **几何**：窗口 288×308、圆角 16dp；标题栏恒定「键盘锁」；圆盘圆心 (144,122)、外凹槽 142dp、光导环 126dp、车削圆键 114dp；药丸 `20,212,248×34`；页脚 `260` 居中 Ctrl+Alt+U。
+- **新增模块**：`src/alu/AluDialPainter.cs`（车削金属圆键 normal/locked/unavailable 缓存 + 极坐标圆锥反光 + CD 纹 + 360° 光导环 + 呼吸光晕缓存 + 矢量锁芯）、`src/alu/AluScopeBarPainter.cs`（三段药丸基础态缓存 + 悬停/呼吸点动态叠加）；删除旧 `AluSliderBayPainter` / `AluMainButtonPainter` / `AluStatusPainter`。
+- **视觉自审 4 轮（对照 `plan-b-reference.jpg`）**：
+  1. 初版：圆盘偏白、光导环外圈像黑色轮胎、药丸缝隙过大 → 加深金属渐变/CD 纹、加宽深色槽、缩小段间距。
+  2. 复查：红环仍偏细偏暗、圆盘下半部过亮 → 实色饱和光导条 + 更强外溢光晕 + 圆盘圆锥明暗/暗角。
+  3. 复查：光晕逐帧 10 层描边导致 p95 5.35ms → 光晕改为最大亮度缓存 + 每帧 Alpha 合成，p95 回落 3.1ms。
+  4. 终审：100%/150% 未锁/锁定/不可用/悬停/按下/药丸悬停 + OSD 全量导出对照，圆盘圆锥高光、CD 纹、红/绿/琥珀环、下沉与药丸对比度均确认。
+- **导出**：`tests/snapshots` 生成 100%/150% 全套 PNG；`assets/screenshot.png` / `screenshot-locked.png` 已替换为方案 B 100% 实拍图（临时目录随后清理）。
+
+### v3.0.1 + 方案 B 最终实测
+- `build.ps1` / `dotnet build -c Release`：0 警告 0 错误
+- 门禁：KeyFilter 50 / AppSettings 12 / ProbeWatchdog 12 / RawDevice 25 / Hook 4 / Render 19 全绿 + Perf + GDI/USER
+- 性能：面板 432×462 动态 p95 `3.106ms`；OSD p95 `1.911ms`；静态缓存重建 `49.94ms`
+- 压测第 1 轮：1M 按键 `43.0ns/event`；帧 p95 `2.690ms`；GDI/USER `0/0`；heap `+0.03%`；private `-0.02%`；`197.5s`
+- 压测第 2 轮：1M 按键 `49.0ns/event`；帧 p95 `2.691ms`；GDI/USER `0/0`；heap `+0.03%`；private `-0.02%`；`200.7s`
+- 两轮均 20,160 探针 / 504 模拟失联 / 1,400 锁切换 / 100,000 帧
+- 托盘隐藏工作集（释放静态缓存 + 500ms 修剪）：`0.94 MB`（目标 `< 1.5MB`）
+- `dist/KeyboardLock.exe`：`333,312 B` / `3.0.1.0`
 
 ---
 

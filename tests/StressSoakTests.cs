@@ -265,7 +265,7 @@ internal static class StressSoakTests
         AluOsdFonts fonts;
         CreateLayeredHost(out host, out hwnd, out fonts);
 
-        Size panelSize = new Size(400, 264);
+        Size panelSize = new Size(288, 308);
         AluPanelRenderer renderer = new AluPanelRenderer();
         Bitmap bitmap = new Bitmap(800, 528, PixelFormat.Format32bppPArgb);
         Graphics graphics = Graphics.FromImage(bitmap);
@@ -284,9 +284,9 @@ internal static class StressSoakTests
             for (int i = 0; i < UiSwitchCycles; i++)
             {
                 renderer.State = (AluPanelState)(i % 3);
-                renderer.SliderPosition = (i % 100) / 99f;
-                renderer.HoverMain = (i % 20) / 19f;
-                renderer.PressMain = (i % 10) / 9f;
+                renderer.LockProgress = (i % 100) / 99f;
+                renderer.DialHover = (i % 20) / 19f;
+                renderer.DialPress = (i % 10) / 9f;
                 renderer.Draw(graphics, panelSize, new Rectangle(Point.Empty, panelSize));
             }
 
@@ -295,9 +295,9 @@ internal static class StressSoakTests
             {
                 renderer.State = (i % 1000) < 500 ? AluPanelState.Locked : AluPanelState.Unlocked;
                 renderer.Scope = (i % 2) == 0 ? LockPolicy.LockScope.BuiltInOnly : LockPolicy.LockScope.AllKeyboards;
-                renderer.SliderPosition = (i % 120) / 119f;
-                renderer.HoverMain = (i % 40) / 39f;
-                renderer.PressMain = (i % 15) / 14f;
+                renderer.LockProgress = (i % 120) / 119f;
+                renderer.DialHover = (i % 40) / 39f;
+                renderer.DialPress = (i % 15) / 14f;
                 renderer.LedBreath = (i % 100) / 99f;
 
                 frameWatch.Restart();
@@ -306,7 +306,7 @@ internal static class StressSoakTests
                 samples[i] = frameWatch.Elapsed.TotalMilliseconds;
             }
 
-            Size[] sizes = { new Size(400, 264), new Size(500, 330), new Size(600, 396), new Size(800, 528) };
+            Size[] sizes = { new Size(288, 308), new Size(360, 385), new Size(432, 462), new Size(576, 616) };
             for (int i = 0; i < UiHideShowCycles; i++)
             {
                 Size size = sizes[i % sizes.Length];
@@ -353,7 +353,7 @@ internal static class StressSoakTests
         AluOsdFonts fonts;
         CreateLayeredHost(out host, out hwnd, out fonts);
 
-        Size panelSize = new Size(400, 264);
+        Size panelSize = new Size(288, 308);
         AluPanelRenderer renderer = new AluPanelRenderer();
         Bitmap bitmap = new Bitmap(panelSize.Width, panelSize.Height, PixelFormat.Format32bppPArgb);
         Graphics graphics = Graphics.FromImage(bitmap);
@@ -423,7 +423,7 @@ internal static class StressSoakTests
                 {
                     locked = ForceHotkey(lockFilter, locked, ref time, ref lockToggles);
                     renderer.State = locked ? AluPanelState.Locked : AluPanelState.Unlocked;
-                    renderer.SliderPosition = locked ? 1f : 0f;
+                    renderer.LockProgress = locked ? 1f : 0f;
                     renderer.Draw(graphics, panelSize, new Rectangle(Point.Empty, panelSize));
                 }
 
@@ -456,7 +456,7 @@ internal static class StressSoakTests
                 {
                     renderer.ReleaseStaticCache();
                     renderer.State = (i & 1) == 0 ? AluPanelState.Locked : AluPanelState.Unlocked;
-                    renderer.SliderPosition = (i & 1) == 0 ? 1f : 0f;
+                    renderer.LockProgress = (i & 1) == 0 ? 1f : 0f;
                     renderer.Draw(graphics, panelSize, new Rectangle(Point.Empty, panelSize));
                 }
 
@@ -469,9 +469,9 @@ internal static class StressSoakTests
                     if ((i & 511) == 0)
                         renderer.State = (i & 512) == 0 ? AluPanelState.Locked : AluPanelState.Unlocked;
                     renderer.Scope = (i & 1) == 0 ? LockPolicy.LockScope.BuiltInOnly : LockPolicy.LockScope.AllKeyboards;
-                    renderer.SliderPosition = (i % 120) / 119f;
-                    renderer.HoverMain = (i % 40) / 39f;
-                    renderer.PressMain = (i % 15) / 14f;
+                    renderer.LockProgress = (i % 120) / 119f;
+                    renderer.DialHover = (i % 40) / 39f;
+                    renderer.DialPress = (i % 15) / 14f;
                     renderer.LedBreath = (i % 100) / 99f;
 
                     frameWatch.Restart();

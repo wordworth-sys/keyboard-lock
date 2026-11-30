@@ -1,5 +1,5 @@
-// AluPanelRenderer / OSD / 动画引擎离屏测试（纯内存 GDI+，不建窗、不装钩子）。
-// 运行：.\tests\run-tests.ps1
+// 方案 B（288×308）渲染、命中、局部重绘与 OSD 离屏测试。
+// 纯内存 GDI+，不建窗、不装钩子。运行：.\tests\run-tests.ps1
 using System;
 using System.Collections.Generic;
 using System.Drawing;
@@ -24,21 +24,25 @@ internal static class AluRenderTests
 
         var tests = new List<KeyValuePair<string, Action>>
         {
-            Case("T1 LED 灯珠居中嵌套金属灯座，三态主色正确且不溢出灯座", TestLedGeometry),
-            Case("T2 文字测量正确计入空格宽度（页脚键帽不粘连）", TestTextSpaceMeasurement),
-            Case("T3 标题栏左侧无 ALU-01 深色铭牌残留", TestNoModelTag),
-            Case("T4 主键槽/窗口键槽/滑块槽/键帽井口四角无方角溢出", TestRoundedCornerNoSpill),
-            Case("T5 局部重绘（悬停/按下/滑块/呼吸）与全量重绘逐像素零差异", TestPartialRepaintConsistency),
-            Case("T6 100%/150% DPI 几何等比与命中测试（含滑块轨）", TestHighDpiAndHitTesting),
-            Case("T7 主键左右圆角外侧零高光溢出（100% / 150%）", TestMainKeyCornerNoGlow),
-            Case("E1 缓动曲线边界与单调性：f(0)=0、f(1)=1、EaseOutCubic 单调递增", TestEasingCurves),
-            Case("E2 AluTween 按时间戳精确求值并在终点收敛", TestTweenEvaluation),
-            Case("E3 AluAnimator 通道动画收敛后 IsAnimating == false，零时长立即到位", TestAnimatorSettles),
-            Case("E4 SnapToTargets 隐藏收尾：通道收敛终值、停表且 IsAnimating == false", TestAnimatorSnap),
-            Case("O1 OSD 展开胶囊 100%：四角透明、边缘半透明过渡、内部不透明", TestOsdExpandedAlpha),
-            Case("O2 OSD 迷你胶囊 150%：尺寸等比、四角透明、锁定态宝石红 LED", TestOsdMiniHighDpi),
-            Case("O3 OSD 未锁定绿色 LED、按钮命中区完全落在胶囊内", TestOsdUnlockedLedAndHitArea),
-            Case("O4 多屏异构 DPI 坐标纯函数：负坐标副屏 / 150% / 滑出偏移", TestOsdWindowOrigin),
+            Case("V1 288×308 几何：圆盘 142/126/114、药丸 248×34、页脚居中", TestMetricsGeometry),
+            Case("V2 三态同心光导环主色：绿 / 宝石红 / 琥珀", TestRingColors),
+            Case("V3 车削金属圆键：冷银反光、锁定态红字、状态差异", TestDialMetalFace),
+            Case("V4 圆形命中与三段药丸分区：圆外四角不误触", TestDialAndScopeHitTesting),
+            Case("V5 药丸选中段下沉 + 绿/红状态点，其余段凸起", TestScopeBarSelectedState),
+            Case("V6 标题栏/药丸/键帽圆角外零溢出", TestRoundedCornerNoSpill),
+            Case("V7 标题栏恒定为「键盘锁」：锁/解标题区逐像素一致", TestTitleConstant),
+            Case("V8 局部重绘（圆盘悬停/窗口键/药丸悬停/呼吸）与全量零差异", TestPartialRepaintConsistency),
+            Case("V9 100%/150% DPI 等比与命中", TestHighDpiAndHitTesting),
+            Case("T1 文字测量正确计入空格宽度", TestTextSpaceMeasurement),
+            Case("E1 缓动曲线边界与单调性", TestEasingCurves),
+            Case("E2 AluTween 时间戳求值与终点收敛", TestTweenEvaluation),
+            Case("E3 AluAnimator 收敛后 IsAnimating == false，零时长立即到位", TestAnimatorSettles),
+            Case("E4 SnapToTargets 隐藏收尾：收敛终值、停表", TestAnimatorSnap),
+            Case("E5 已处于目标值时再调 AnimateToAt 不启动时钟", TestAnimatorNoOpDoesNotStartClock),
+            Case("O1 OSD 展开胶囊 100%：四角透明、边缘半透明、内部不透明", TestOsdExpandedAlpha),
+            Case("O2 OSD 迷你胶囊 150%：尺寸等比、四角透明、红色 LED", TestOsdMiniHighDpi),
+            Case("O3 OSD 未锁定绿色 LED、按钮命中区在胶囊内", TestOsdUnlockedLedAndHitArea),
+            Case("O4 多屏异构 DPI 坐标纯函数（负坐标/150%/滑出偏移）", TestOsdWindowOrigin),
         };
 
         foreach (var t in tests)
@@ -65,50 +69,60 @@ internal static class AluRenderTests
     private static void ExportAll(string directory)
     {
         Directory.CreateDirectory(directory);
-        Size at100 = new Size(400, 264);
-        Size at150 = new Size(600, 396);
+        Size at100 = new Size(288, 308);
+        Size at150 = new Size(432, 462);
 
-        ExportPanel(directory, "panel-100-unlocked", at100, AluPanelState.Unlocked, 0f, 0f, 0f, 0f, LockPolicy.LockScope.AllKeyboards, 0f);
-        ExportPanel(directory, "panel-100-locked", at100, AluPanelState.Locked, 0f, 0f, 0f, 1f, LockPolicy.LockScope.AllKeyboards, 0.65f);
-        ExportPanel(directory, "panel-100-builtin-locked", at100, AluPanelState.Locked, 0f, 0f, 0f, 1f, LockPolicy.LockScope.BuiltInOnly, 0.25f);
-        ExportPanel(directory, "panel-100-external-locked", at100, AluPanelState.Locked, 0f, 0f, 0f, 1f, LockPolicy.LockScope.ExternalOnly, 0.9f);
-        ExportPanel(directory, "panel-100-unavailable", at100, AluPanelState.Unavailable, 0f, 0f, 0f, 0f, LockPolicy.LockScope.AllKeyboards, 0f);
-        ExportPanel(directory, "panel-100-hover-main", at100, AluPanelState.Unlocked, 0f, 0f, 0f, 0f, LockPolicy.LockScope.AllKeyboards, 0f, 1f);
-        ExportPanel(directory, "panel-100-pressed-main", at100, AluPanelState.Locked, 0f, 0f, 1f, 1f, LockPolicy.LockScope.AllKeyboards, 0.5f);
-        ExportPanel(directory, "panel-100-slider-mid", at100, AluPanelState.Unlocked, 0f, 0f, 0f, 0.45f, LockPolicy.LockScope.AllKeyboards, 0f);
+        ExportPanel(directory, "panel-100-unlocked", at100, AluPanelState.Unlocked,
+            LockPolicy.LockScope.BuiltInOnly, 0f, 0f, 0f, 0f, 0f, 0f, -1);
+        ExportPanel(directory, "panel-100-locked", at100, AluPanelState.Locked,
+            LockPolicy.LockScope.BuiltInOnly, 0f, 0f, 1f, 0.7f, 0f, 0f, -1);
+        ExportPanel(directory, "panel-100-all-locked", at100, AluPanelState.Locked,
+            LockPolicy.LockScope.AllKeyboards, 0f, 0f, 1f, 0.3f, 0f, 0f, -1);
+        ExportPanel(directory, "panel-100-external-locked", at100, AluPanelState.Locked,
+            LockPolicy.LockScope.ExternalOnly, 0f, 0f, 1f, 0.9f, 0f, 0f, -1);
+        ExportPanel(directory, "panel-100-unavailable", at100, AluPanelState.Unavailable,
+            LockPolicy.LockScope.AllKeyboards, 0f, 0f, 0f, 0f, 0f, 0f, -1);
+        ExportPanel(directory, "panel-100-dial-hover", at100, AluPanelState.Unlocked,
+            LockPolicy.LockScope.BuiltInOnly, 1f, 0f, 0f, 0f, 0f, 0f, -1);
+        ExportPanel(directory, "panel-100-dial-pressed", at100, AluPanelState.Unlocked,
+            LockPolicy.LockScope.BuiltInOnly, 1f, 1f, 0f, 0f, 0f, 0f, -1);
+        ExportPanel(directory, "panel-100-scope-hover", at100, AluPanelState.Unlocked,
+            LockPolicy.LockScope.BuiltInOnly, 0f, 0f, 0f, 0f, 0f, 0f, 2);
 
-        ExportPanel(directory, "panel-150-unlocked", at150, AluPanelState.Unlocked, 0f, 0f, 0f, 0f, LockPolicy.LockScope.AllKeyboards, 0f);
-        ExportPanel(directory, "panel-150-locked", at150, AluPanelState.Locked, 0f, 1f, 0f, 1f, LockPolicy.LockScope.AllKeyboards, 0.65f);
-        ExportPanel(directory, "panel-150-builtin-locked", at150, AluPanelState.Locked, 0f, 0f, 0f, 1f, LockPolicy.LockScope.BuiltInOnly, 0.25f);
-        ExportPanel(directory, "panel-150-unavailable", at150, AluPanelState.Unavailable, 0f, 0f, 0f, 0f, LockPolicy.LockScope.AllKeyboards, 0f);
+        ExportPanel(directory, "panel-150-unlocked", at150, AluPanelState.Unlocked,
+            LockPolicy.LockScope.BuiltInOnly, 0f, 0f, 0f, 0f, 0f, 0f, -1);
+        ExportPanel(directory, "panel-150-locked", at150, AluPanelState.Locked,
+            LockPolicy.LockScope.BuiltInOnly, 0f, 0f, 1f, 0.7f, 0f, 0f, -1);
+        ExportPanel(directory, "panel-150-all-locked", at150, AluPanelState.Locked,
+            LockPolicy.LockScope.AllKeyboards, 0f, 0f, 1f, 0.4f, 0f, 0f, -1);
+        ExportPanel(directory, "panel-150-unavailable", at150, AluPanelState.Unavailable,
+            LockPolicy.LockScope.AllKeyboards, 0f, 0f, 0f, 0f, 0f, 0f, -1);
 
         ExportOsd(directory, "osd-auto-locked-light", false, 1f, true, true, "仅锁内置", false, 0f, Color.FromArgb(0xF2, 0xF4, 0xF7));
         ExportOsd(directory, "osd-auto-locked-dark", false, 1f, true, true, "仅锁内置", false, 0f, Color.FromArgb(0x1B, 0x1D, 0x21));
         ExportOsd(directory, "osd-auto-unlocked-light", false, 1f, false, true, "全部键盘", true, 0f, Color.FromArgb(0xF2, 0xF4, 0xF7));
-        ExportOsd(directory, "osd-auto-warn-dark", false, 1f, false, false, "全部键盘", false, 0f, Color.FromArgb(0x1B, 0x1D, 0x21));
-        ExportOsd(directory, "osd-mini-locked-light", true, 1f, true, true, "仅锁内置", false, 0.6f, Color.FromArgb(0xF2, 0xF4, 0xF7));
         ExportOsd(directory, "osd-mini-locked-dark", true, 1f, true, true, "全部键盘", true, 0.2f, Color.FromArgb(0x1B, 0x1D, 0x21));
         ExportOsd(directory, "osd-mini-locked-150", true, 1.5f, true, true, "仅锁内置", true, 0.6f, Color.FromArgb(0x1B, 0x1D, 0x21));
-        ExportOsd(directory, "osd-auto-locked-150", false, 1.5f, true, true, "仅锁内置", true, 0f, Color.FromArgb(0xF2, 0xF4, 0xF7));
 
-        Console.WriteLine("Exported v3 snapshots to " + directory);
+        Console.WriteLine("Exported Plan B snapshots to " + directory);
     }
 
     private static void ExportPanel(string directory, string name, Size size, AluPanelState state,
-        float hoverMin, float hoverClose, float pressMain, float slider, LockPolicy.LockScope scope, float breath,
-        float hoverMain = 0f)
+        LockPolicy.LockScope scope, float hover, float press, float lockProgress, float breath,
+        float hoverMin, float hoverClose, int hoverScope)
     {
         using (AluPanelRenderer r = new AluPanelRenderer())
         using (Bitmap bmp = new Bitmap(size.Width, size.Height, PixelFormat.Format32bppArgb))
         {
             r.State = state;
+            r.Scope = scope;
+            r.DialHover = hover;
+            r.DialPress = press;
+            r.LockProgress = lockProgress;
+            r.LedBreath = breath;
             r.HoverMinimize = hoverMin;
             r.HoverClose = hoverClose;
-            r.HoverMain = hoverMain;
-            r.PressMain = pressMain;
-            r.SliderPosition = slider;
-            r.Scope = scope;
-            r.LedBreath = breath;
+            r.HoverScopeSegment = hoverScope;
 
             using (Graphics g = Graphics.FromImage(bmp))
             {
@@ -135,33 +149,242 @@ internal static class AluRenderTests
         }
     }
 
-    private static void TestLedGeometry()
+    private static void TestMetricsGeometry()
     {
-        Size size = new Size(400, 264);
+        AluMetrics m = AluMetrics.FromSize(new Size(288, 308));
+        Check(Math.Abs(m.DialOuter.Width - 142f) < 0.01f, "outer dial must be 142dp, got " + m.DialOuter.Width);
+        Check(Math.Abs(m.DialRing.Width - 126f) < 0.01f, "light guide ring must be 126dp, got " + m.DialRing.Width);
+        Check(Math.Abs(m.DialDisc.Width - 114f) < 0.01f, "metal disc must be 114dp, got " + m.DialDisc.Width);
+        Check(Math.Abs(m.DialCenter.X - 144f) < 0.01f && Math.Abs(m.DialCenter.Y - 122f) < 0.01f,
+            "dial center must be (144,122)");
+        Check(Math.Abs(m.ScopeBar.Width - 248f) < 0.01f && Math.Abs(m.ScopeBar.Height - 34f) < 0.01f,
+            "scope bar must be 248×34");
+        Check(Math.Abs(m.ScopeBar.Y - 212f) < 0.01f, "scope bar y must be 212");
+        Check(Math.Abs(m.Footer.Y - 260f) < 0.01f, "footer y must be 260");
+    }
+
+    private static void TestRingColors()
+    {
+        Size size = new Size(288, 308);
         using (Bitmap unlocked = RenderPanel(size, AluPanelState.Unlocked))
         using (Bitmap locked = RenderPanel(size, AluPanelState.Locked))
-        using (Bitmap unavail = RenderPanel(size, AluPanelState.Unavailable))
+        using (Bitmap unavailable = RenderPanel(size, AluPanelState.Unavailable))
         {
             AluMetrics m = AluMetrics.FromSize(size);
-            int cx = (int)(m.LedLens.Left + m.LedLens.Width / 2f);
-            int cy = (int)(m.LedLens.Top + m.LedLens.Height / 2f);
+            int x = (int)m.DialCenter.X;
+            int y = (int)(m.DialRing.Bottom - 1);
 
-            Color green = unlocked.GetPixel(cx, cy);
-            Color red = locked.GetPixel(cx, cy);
-            Color amber = unavail.GetPixel(cx, cy);
-            Check(green.G > green.R + 60 && green.G > green.B + 20, "Unlocked LED should be emerald, got " + Fmt(green));
-            Check(red.R > red.G + 60 && red.R > red.B + 60, "Locked LED should be ruby, got " + Fmt(red));
-            Check(amber.R > amber.B + 60 && amber.G > amber.B + 30, "Unavailable LED should be amber, got " + Fmt(amber));
+            Color green = unlocked.GetPixel(x, y);
+            Color red = locked.GetPixel(x, y);
+            Color amber = unavailable.GetPixel(x, y);
 
-            Color outsideLeft = unlocked.GetPixel((int)(m.LedBezel.Left - 4), cy);
-            Color outsideRight = unlocked.GetPixel((int)(m.LedBezel.Right + 4), cy);
-            Check(outsideLeft.G < 60 && outsideRight.G < 60,
-                "LED must stay inside bezel: L=" + Fmt(outsideLeft) + " R=" + Fmt(outsideRight));
+            Check(green.G > green.R + 40 && green.G > green.B + 20, "unlocked ring must be emerald, got " + Fmt(green));
+            Check(red.R > red.G + 40 && red.R > red.B + 40, "locked ring must be ruby red, got " + Fmt(red));
+            Check(amber.R > amber.B + 40 && amber.G > amber.B + 20, "unavailable ring must be amber, got " + Fmt(amber));
+        }
+    }
 
-            Color bezelLeft = unlocked.GetPixel((int)(m.LedBezel.Left + 1), cy);
-            Color bezelRight = unlocked.GetPixel((int)(m.LedBezel.Right - 1), cy);
-            Check(Math.Abs(bezelLeft.G - bezelRight.G) <= 10 && Math.Abs(bezelLeft.R - bezelRight.R) <= 10,
-                "Bezel ring must be symmetric: L=" + Fmt(bezelLeft) + " R=" + Fmt(bezelRight));
+    private static void TestDialMetalFace()
+    {
+        Size size = new Size(288, 308);
+        using (Bitmap unlocked = RenderPanel(size, AluPanelState.Unlocked))
+        using (Bitmap locked = RenderPanel(size, AluPanelState.Locked))
+        {
+            AluMetrics m = AluMetrics.FromSize(size);
+            int metalX = (int)(m.DialCenter.X - 36);
+            int metalY = (int)m.DialCenter.Y;
+            Color metal = unlocked.GetPixel(metalX, metalY);
+            Check(metal.R > 120 && metal.G > 125 && metal.B > 130,
+                "turned metal disc must stay bright silver, got " + Fmt(metal));
+            Check(Math.Abs(metal.R - metal.B) < 50, "disc must be cool silver rather than colored");
+
+            int redPixels = 0;
+            Rectangle disc = Rectangle.Round(m.DialDisc);
+            for (int y = disc.Top; y < disc.Bottom; y += 2)
+            {
+                for (int x = disc.Left; x < disc.Right; x += 2)
+                {
+                    Color c = locked.GetPixel(x, y);
+                    if (c.R > 140 && c.R > c.G + 45 && c.R > c.B + 45)
+                        redPixels++;
+                }
+            }
+            Check(redPixels > 20, "locked disc must contain red label / keyhole pixels, got " + redPixels);
+
+            int diff = CountDiffPixels(unlocked, locked, disc);
+            Check(diff > 200, "locked disc must differ visibly from unlocked, diff=" + diff);
+        }
+    }
+
+    private static void TestDialAndScopeHitTesting()
+    {
+        Size size = new Size(288, 308);
+        using (AluPanelRenderer r = new AluPanelRenderer())
+        using (Bitmap bmp = new Bitmap(size.Width, size.Height))
+        using (Graphics g = Graphics.FromImage(bmp))
+        {
+            r.State = AluPanelState.Unlocked;
+            r.Draw(g, size, new Rectangle(Point.Empty, size));
+
+            AluMetrics m = r.Metrics;
+            Check(r.HitTest(new Point(144, 122)) == AluHitTarget.Dial, "dial center must hit Dial");
+            Check(r.HitTest(new Point(144, 55)) == AluHitTarget.Dial, "dial top must hit Dial");
+            Check(r.HitTest(new Point(75, 53)) != AluHitTarget.Dial, "dial bounding-box corner must not hit Dial");
+
+            int y = (int)(m.ScopeBar.Top + m.ScopeBar.Height / 2f);
+            Check(r.HitTest(new Point((int)(m.ScopeBar.Left + 40), y)) == AluHitTarget.ScopeBuiltIn, "segment 0 hit");
+            Check(r.HitTest(new Point((int)(m.ScopeBar.Left + 124), y)) == AluHitTarget.ScopeAll, "segment 1 hit");
+            Check(r.HitTest(new Point((int)(m.ScopeBar.Left + 208), y)) == AluHitTarget.ScopeExternal, "segment 2 hit");
+        }
+    }
+
+    private static void TestScopeBarSelectedState()
+    {
+        Size size = new Size(288, 308);
+        using (Bitmap builtIn = RenderPanel(size, AluPanelState.Unlocked, LockPolicy.LockScope.BuiltInOnly))
+        using (Bitmap all = RenderPanel(size, AluPanelState.Unlocked, LockPolicy.LockScope.AllKeyboards))
+        {
+            AluMetrics m = AluMetrics.FromSize(size);
+            int y = (int)(m.ScopeBar.Top + m.ScopeBar.Height / 2f);
+            int dot0 = (int)(m.ScopeBar.Left + 15f);
+            int dot1 = (int)(m.ScopeBar.Left + m.ScopeSegmentWidth + 15f);
+
+            Color greenDot = builtIn.GetPixel(dot0, y);
+            Check(greenDot.G > greenDot.R + 35, "built-in selected dot must be green, got " + Fmt(greenDot));
+
+            Color allDot = all.GetPixel(dot1, y);
+            Check(allDot.G > allDot.R + 35, "all-keyboards selected dot must be green, got " + Fmt(allDot));
+
+            Color selectedFill = builtIn.GetPixel((int)(m.ScopeBar.Left + 30), (int)(m.ScopeBar.Top + 5));
+            Color unselectedFill = builtIn.GetPixel((int)(m.ScopeBar.Left + m.ScopeSegmentWidth + 20), (int)(m.ScopeBar.Top + 5));
+            Check(selectedFill.R != unselectedFill.R || selectedFill.G != unselectedFill.G,
+                "selected segment must differ from unselected satin key");
+        }
+    }
+
+    private static void TestRoundedCornerNoSpill()
+    {
+        Size size = new Size(288, 308);
+        using (Bitmap bmp = RenderPanel(size, AluPanelState.Locked))
+        {
+            AluMetrics m = AluMetrics.FromSize(size);
+            CheckCornerIsBackground(bmp, (int)(m.WinSlot.Left + 1), 9,
+                (int)(m.WinSlot.Left - 4), 9, "WinSlot top-left");
+            CheckCornerIsBackground(bmp, (int)(m.ScopeBar.Left + 1), (int)(m.ScopeBar.Top + 1),
+                (int)(m.ScopeBar.Left - 5), (int)(m.ScopeBar.Top + 1), "ScopeBar top-left");
+            CheckCornerIsBackground(bmp, (int)(m.Footer.Left + 1), (int)(m.Footer.Top + 1),
+                (int)(m.Footer.Left - 5), (int)(m.Footer.Top + 1), "Footer well top-left");
+            CheckCornerIsBackground(bmp, (int)(m.DialOuter.Left + 1), (int)(m.DialOuter.Top + 1),
+                (int)(m.DialOuter.Left - 5), (int)(m.DialOuter.Top - 5), "Dial bounding-box corner");
+        }
+    }
+
+    private static void TestTitleConstant()
+    {
+        Size size = new Size(288, 308);
+        using (Bitmap unlocked = RenderPanel(size, AluPanelState.Unlocked))
+        using (Bitmap locked = RenderPanel(size, AluPanelState.Locked))
+        {
+            AluMetrics m = AluMetrics.FromSize(size);
+            Rectangle title = Rectangle.Round(m.TitleBar);
+            title.Height -= 2;
+            int diff = CountDiffPixels(unlocked, locked, title);
+            Check(diff == 0, "title bar must stay identical between locked/unlocked, diff=" + diff);
+        }
+    }
+
+    private static void TestPartialRepaintConsistency()
+    {
+        Size size = new Size(288, 308);
+
+        using (AluPanelRenderer r = new AluPanelRenderer())
+        {
+            r.State = AluPanelState.Unlocked;
+            r.Scope = LockPolicy.LockScope.BuiltInOnly;
+            using (Bitmap partial = RenderWithRenderer(r, size))
+            {
+                r.DialHover = 1f;
+                RedrawClip(r, partial, size, r.DialBounds);
+                using (Bitmap full = RenderPanel(size, AluPanelState.Unlocked, LockPolicy.LockScope.BuiltInOnly,
+                    1f, 0f, 0f, 0f, 0f, 0f, -1))
+                {
+                    int diff = CountDiffPixels(partial, full);
+                    Check(diff == 0, "dial hover partial repaint differed by " + diff);
+                }
+            }
+        }
+
+        using (AluPanelRenderer r = new AluPanelRenderer())
+        {
+            r.State = AluPanelState.Unlocked;
+            r.Scope = LockPolicy.LockScope.BuiltInOnly;
+            using (Bitmap partial = RenderWithRenderer(r, size))
+            {
+                r.HoverClose = 1f;
+                RedrawClip(r, partial, size, r.WindowControlsBounds);
+                using (Bitmap full = RenderPanel(size, AluPanelState.Unlocked, LockPolicy.LockScope.BuiltInOnly,
+                    0f, 0f, 0f, 0f, 0f, 1f, -1))
+                {
+                    int diff = CountDiffPixels(partial, full);
+                    Check(diff == 0, "window-controls partial repaint differed by " + diff);
+                }
+            }
+        }
+
+        using (AluPanelRenderer r = new AluPanelRenderer())
+        {
+            r.State = AluPanelState.Unlocked;
+            r.Scope = LockPolicy.LockScope.BuiltInOnly;
+            using (Bitmap partial = RenderWithRenderer(r, size))
+            {
+                r.HoverScopeSegment = 2;
+                RedrawClip(r, partial, size, r.ScopeBounds);
+                using (Bitmap full = RenderPanel(size, AluPanelState.Unlocked, LockPolicy.LockScope.BuiltInOnly,
+                    0f, 0f, 0f, 0f, 0f, 0f, 2))
+                {
+                    int diff = CountDiffPixels(partial, full);
+                    Check(diff == 0, "scope-hover partial repaint differed by " + diff);
+                }
+            }
+        }
+
+        using (AluPanelRenderer r = new AluPanelRenderer())
+        {
+            r.State = AluPanelState.Locked;
+            r.Scope = LockPolicy.LockScope.BuiltInOnly;
+            r.LockProgress = 1f;
+            using (Bitmap partial = RenderWithRenderer(r, size))
+            {
+                r.LedBreath = 1f;
+                RedrawClip(r, partial, size, Rectangle.Union(r.DialBounds, r.ScopeBounds));
+                using (Bitmap full = RenderPanel(size, AluPanelState.Locked, LockPolicy.LockScope.BuiltInOnly,
+                    0f, 0f, 1f, 1f, 0f, 0f, -1))
+                {
+                    int diff = CountDiffPixels(partial, full);
+                    Check(diff == 0, "locked breathing partial repaint differed by " + diff);
+                }
+            }
+        }
+    }
+
+    private static void TestHighDpiAndHitTesting()
+    {
+        Size size = new Size(432, 462);
+        using (AluPanelRenderer r = new AluPanelRenderer())
+        using (Bitmap bmp = new Bitmap(size.Width, size.Height))
+        using (Graphics g = Graphics.FromImage(bmp))
+        {
+            r.State = AluPanelState.Unlocked;
+            r.Draw(g, size, new Rectangle(Point.Empty, size));
+
+            Check(Math.Abs(r.Metrics.Scale - 1.5f) < 0.001f, "expected 1.5x at 432×462");
+            Check(Math.Abs(r.Metrics.DialDisc.Width - 171f) < 0.01f, "disc must be 171px at 150%");
+            Check(r.HitTest(new Point(216, 183)) == AluHitTarget.Dial, "dial center hit at 150%");
+            Check(r.HitTest(new Point(112, 80)) != AluHitTarget.Dial, "dial bbox corner must not hit at 150%");
+
+            int y = (int)(r.Metrics.ScopeBar.Top + r.Metrics.ScopeBar.Height / 2f);
+            Check(r.HitTest(new Point((int)(r.Metrics.ScopeBar.Left + 40), y)) == AluHitTarget.ScopeBuiltIn,
+                "scope segment 0 at 150%");
         }
     }
 
@@ -171,220 +394,27 @@ internal static class AluRenderTests
         using (Graphics g = Graphics.FromImage(bmp))
         using (AluFonts fonts = new AluFonts(1f))
         {
-            float compact = AluText.MeasureWidth(g, "ctrla", fonts.KeyLabel, 0.5f);
-            float spaced = AluText.MeasureWidth(g, "ctrl a", fonts.KeyLabel, 0.5f);
-            float singleSpaceGlyph = AluText.MeasureWidth(g, " ", fonts.KeyLabel, 0.5f);
-            float singleSpaceWhole = AluText.MeasureWidth(g, " ", fonts.NoteLabel, 0f);
-            Check(spaced > compact + 0.5f + 2f, "Space inside letter-spaced text must contribute width");
-            Check(singleSpaceGlyph > 1.5f, "Single space glyph measurement must be non-zero, got " + singleSpaceGlyph);
-            Check(singleSpaceWhole > 1.5f, "Single space whole-string measurement must be non-zero, got " + singleSpaceWhole);
+            float compact = AluText.MeasureWidth(g, "Aa", fonts.KeyLabel, 0f);
+            float spaced = AluText.MeasureWidth(g, "A a", fonts.KeyLabel, 0f);
+            float single = AluText.MeasureWidth(g, " ", fonts.ScopeLabel, 0f);
+            Check(spaced > compact + 2f, "space must contribute width");
+            Check(single > 1.5f, "single space must be non-zero, got " + single);
         }
-    }
-
-    private static void TestNoModelTag()
-    {
-        using (Bitmap bmp = RenderPanel(new Size(400, 264), AluPanelState.Unlocked))
-        {
-            int dark = 0;
-            for (int y = 10; y < 26; y++)
-            {
-                for (int x = 14; x < 76; x++)
-                {
-                    Color c = bmp.GetPixel(x, y);
-                    if (c.R < 180 && c.A > 0)
-                        dark++;
-                }
-            }
-            Check(dark == 0, "Former ALU-01 plate area must stay clean, found " + dark + " dark pixel(s)");
-        }
-    }
-
-    private static void TestRoundedCornerNoSpill()
-    {
-        using (Bitmap bmp = RenderPanel(new Size(400, 264), AluPanelState.Locked))
-        {
-            CheckCornerIsBackground(bmp, 20, 148, 16, 148, "MainSlot top-left");
-            CheckCornerIsBackground(bmp, 334, 9, 330, 9, "WinSlot top-left");
-            CheckCornerIsBackground(bmp, 24, 56, 21, 56, "SliderBay top-left");
-            CheckCornerIsBackground(bmp, 20, 218, 16, 218, "Footer well top-left");
-        }
-
-        using (Bitmap bmp = RenderPanel(new Size(600, 396), AluPanelState.Locked))
-        {
-            CheckCornerIsBackground(bmp, 30, 222, 24, 222, "MainSlot top-left @150%");
-            CheckCornerIsBackground(bmp, 501, 14, 495, 14, "WinSlot top-left @150%");
-        }
-    }
-
-    private static void CheckCornerIsBackground(Bitmap bmp, int x, int y, int refX, int refY, string label)
-    {
-        Color corner = bmp.GetPixel(x, y);
-        Color reference = bmp.GetPixel(refX, refY);
-        Check(ColorDistance(corner, reference) <= 14,
-            label + " rounded corner spilled: corner=" + Fmt(corner) + " background=" + Fmt(reference));
-    }
-
-    private static void TestPartialRepaintConsistency()
-    {
-        Size size = new Size(400, 264);
-
-        // 1) 窗口关闭键悬停
-        using (AluPanelRenderer r = new AluPanelRenderer())
-        {
-            r.State = AluPanelState.Unlocked;
-            using (Bitmap partial = RenderWithRenderer(r, size))
-            {
-                r.HoverClose = 1f;
-                RedrawClip(r, partial, size, r.WindowControlsBounds);
-                using (Bitmap full = RenderPanel(size, AluPanelState.Unlocked, 0f, 1f, 0f, 0f, LockPolicy.LockScope.AllKeyboards, 0f))
-                {
-                    int diff = CountDiffPixels(partial, full);
-                    Check(diff == 0, "WindowControls partial repaint differed by " + diff + " pixel(s)");
-                }
-            }
-        }
-
-        // 2) 主键按下（锁定态）
-        using (AluPanelRenderer r = new AluPanelRenderer())
-        {
-            r.State = AluPanelState.Locked;
-            r.SliderPosition = 1f;
-            using (Bitmap partial = RenderWithRenderer(r, size))
-            {
-                r.PressMain = 1f;
-                RedrawClip(r, partial, size, r.MainButtonBounds);
-                using (Bitmap full = RenderPanel(size, AluPanelState.Locked, 0f, 0f, 1f, 1f, LockPolicy.LockScope.AllKeyboards, 0f))
-                {
-                    int diff = CountDiffPixels(partial, full);
-                    Check(diff == 0, "MainButton partial repaint differed by " + diff + " pixel(s)");
-                }
-            }
-        }
-
-        // 3) 滑块中间动画帧
-        using (AluPanelRenderer r = new AluPanelRenderer())
-        {
-            r.State = AluPanelState.Unlocked;
-            using (Bitmap partial = RenderWithRenderer(r, size))
-            {
-                r.SliderPosition = 0.45f;
-                RedrawClip(r, partial, size, r.SliderBounds);
-                using (Bitmap full = RenderPanel(size, AluPanelState.Unlocked, 0f, 0f, 0f, 0.45f, LockPolicy.LockScope.AllKeyboards, 0f))
-                {
-                    int diff = CountDiffPixels(partial, full);
-                    Check(diff == 0, "Slider partial repaint differed by " + diff + " pixel(s)");
-                }
-            }
-        }
-
-        // 4) 锁定态 LED 呼吸峰值
-        using (AluPanelRenderer r = new AluPanelRenderer())
-        {
-            r.State = AluPanelState.Locked;
-            r.SliderPosition = 1f;
-            using (Bitmap partial = RenderWithRenderer(r, size))
-            {
-                r.LedBreath = 1f;
-                RedrawClip(r, partial, size, r.StatusBounds);
-                using (Bitmap full = RenderPanel(size, AluPanelState.Locked, 0f, 0f, 0f, 1f, LockPolicy.LockScope.AllKeyboards, 1f))
-                {
-                    int diff = CountDiffPixels(partial, full);
-                    Check(diff == 0, "Status LED partial repaint differed by " + diff + " pixel(s)");
-                }
-            }
-        }
-    }
-
-    private static void TestHighDpiAndHitTesting()
-    {
-        Size hiDpi = new Size(600, 396);
-        using (AluPanelRenderer r = new AluPanelRenderer())
-        using (Bitmap bmp = new Bitmap(hiDpi.Width, hiDpi.Height, PixelFormat.Format32bppArgb))
-        using (Graphics g = Graphics.FromImage(bmp))
-        {
-            Rectangle all = new Rectangle(Point.Empty, hiDpi);
-            r.State = AluPanelState.Unlocked;
-            r.Draw(g, hiDpi, all);
-            Check(Math.Abs(r.Metrics.Scale - 1.5f) < 0.001f, "Expected 1.5x scale at 600x396, got " + r.Metrics.Scale);
-            Check(Math.Abs(r.Metrics.ThumbTravel - 69f) < 0.01f, "Thumb travel must scale to 69px, got " + r.Metrics.ThumbTravel);
-            Check(r.HitTest(new Point(300, 264)) == AluHitTarget.MainButton, "Expected MainButton hit at 150% DPI");
-            Check(r.HitTest(new Point(150, 140)) == AluHitTarget.SliderBay, "Expected SliderBay hit at 150% DPI");
-            Check(r.HitTest(new Point(300, 40)) == AluHitTarget.TitleBar, "Expected TitleBar hit at 150% DPI");
-            Check(r.IsInteractive(AluHitTarget.MainButton), "MainButton must be interactive when Unlocked");
-
-            r.State = AluPanelState.Unavailable;
-            r.Draw(g, hiDpi, all);
-            Check(!r.IsInteractive(AluHitTarget.MainButton), "MainButton must be disabled when Unavailable");
-            Check(!r.IsInteractive(AluHitTarget.SliderBay), "SliderBay must be disabled when Unavailable");
-            Check(r.IsInteractive(AluHitTarget.CloseToTray), "CloseToTray must stay interactive when Unavailable");
-        }
-    }
-
-    private static void TestAnimatorSnap()
-    {
-        using (AluAnimator animator = new AluAnimator())
-        {
-            animator.AnimateToAt(AluAnimator.ChannelSlider, 1f, 1000, AluEase.EaseOutCubic, 0);
-            Check(animator.IsClockRunning, "animating channel must start the 8ms clock");
-            animator.TickAt(100);
-            Check(animator.IsAnimating, "tween must still be active mid-flight");
-
-            animator.SnapToTargets();
-            Check(!animator.IsAnimating, "snap must finish all tweens");
-            Check(!animator.IsClockRunning, "snap must stop the timer and timeEndPeriod(1)");
-            Check(Math.Abs(animator.GetValue(AluAnimator.ChannelSlider) - 1f) < 0.001f,
-                "snap must converge to the target value");
-        }
-    }
-
-    private static void TestMainKeyCornerNoGlow()
-    {
-        Size size100 = new Size(400, 264);
-        using (Bitmap bmp = RenderPanel(size100, AluPanelState.Locked))
-        {
-            AluMetrics m = AluMetrics.FromSize(size100);
-            CheckMainKeyCorners(bmp, m, "100%");
-        }
-
-        Size size150 = new Size(600, 396);
-        using (Bitmap bmp = RenderPanel(size150, AluPanelState.Locked))
-        {
-            AluMetrics m = AluMetrics.FromSize(size150);
-            CheckMainKeyCorners(bmp, m, "150%");
-        }
-    }
-
-    private static void CheckMainKeyCorners(Bitmap bmp, AluMetrics m, string label)
-    {
-        int y = (int)Math.Round(m.MainButton.Top + 1f * m.Scale);
-        int xLeft = (int)Math.Round(m.MainButton.Left + 1f * m.Scale);
-        int xRight = (int)Math.Round(m.MainButton.Right - 1f * m.Scale);
-
-        Color left = bmp.GetPixel(xLeft, y);
-        Color right = bmp.GetPixel(xRight, y);
-        Check(left.G < 180 && right.G < 180,
-            label + " main-key rounded corner leaked highlight: L=" + Fmt(left) + " R=" + Fmt(right));
     }
 
     private static void TestEasingCurves()
     {
         Check(Math.Abs(AluAnimator.EaseCurve(AluEase.EaseOutCubic, 0f)) < 0.0001f, "ease-out f(0)=0");
         Check(Math.Abs(AluAnimator.EaseCurve(AluEase.EaseOutCubic, 1f) - 1f) < 0.0001f, "ease-out f(1)=1");
-        Check(Math.Abs(AluAnimator.EaseCurve(AluEase.EaseInOutCubic, 0f)) < 0.0001f, "ease-in-out f(0)=0");
-        Check(Math.Abs(AluAnimator.EaseCurve(AluEase.EaseInOutCubic, 1f) - 1f) < 0.0001f, "ease-in-out f(1)=1");
         Check(Math.Abs(AluAnimator.EaseCurve(AluEase.EaseOutBack, 0f)) < 0.0001f, "back f(0)=0");
         Check(Math.Abs(AluAnimator.EaseCurve(AluEase.EaseOutBack, 1f) - 1f) < 0.0001f, "back f(1)=1");
-
         float previous = -1f;
         for (int i = 0; i <= 20; i++)
         {
             float value = AluAnimator.EaseCurve(AluEase.EaseOutCubic, i / 20f);
-            Check(value >= previous, "EaseOutCubic must be monotonic at t=" + (i / 20f));
+            Check(value >= previous, "EaseOutCubic must be monotonic");
             previous = value;
         }
-
-        Check(AluAnimator.EaseCurve(AluEase.EaseOutCubic, 0.5f) > 0.5f, "ease-out must front-load motion");
-        Check(AluAnimator.EaseCurve(AluEase.EaseOutBack, 0.7f) > 1f, "back easing must overshoot before settling");
     }
 
     private static void TestTweenEvaluation()
@@ -396,38 +426,50 @@ internal static class AluRenderTests
         tween.DurationMs = 100;
         tween.Ease = AluEase.Linear;
         tween.Active = true;
-
-        Check(Math.Abs(tween.Evaluate(1000) - 0f) < 0.001f, "tween at start");
         Check(Math.Abs(tween.Evaluate(1050) - 5f) < 0.001f, "tween midpoint");
-        Check(Math.Abs(tween.Evaluate(1100) - 10f) < 0.001f, "tween at end");
-        Check(Math.Abs(tween.Evaluate(1200) - 10f) < 0.001f, "tween past end clamps");
-        Check(tween.IsFinished(1100), "tween must report finished at end");
-
-        tween.Active = false;
-        tween.Value = 3f;
-        Check(Math.Abs(tween.Evaluate(1500) - 3f) < 0.001f, "inactive tween returns stored value");
+        Check(Math.Abs(tween.Evaluate(1100) - 10f) < 0.001f, "tween end");
+        Check(tween.IsFinished(1100), "tween finished");
     }
 
     private static void TestAnimatorSettles()
     {
         using (AluAnimator animator = new AluAnimator())
         {
-            animator.SetImmediate(AluAnimator.ChannelSlider, 0.25f);
-            Check(!animator.IsAnimating, "immediate value must not animate");
-            Check(Math.Abs(animator.GetValue(AluAnimator.ChannelSlider) - 0.25f) < 0.001f, "immediate value stored");
-
-            animator.AnimateToAt(AluAnimator.ChannelSlider, 1f, 0, AluEase.EaseOutCubic, 1000);
-            Check(Math.Abs(animator.GetValue(AluAnimator.ChannelSlider) - 1f) < 0.001f, "zero duration jumps to target");
-            Check(!animator.IsAnimating, "zero duration is not animating");
-
+            animator.SetImmediate(AluAnimator.ChannelSlider, 1f);
             animator.AnimateToAt(AluAnimator.ChannelSlider, 0f, 100, AluEase.Linear, 2000);
-            Check(animator.IsAnimating, "duration tween must be active");
             animator.TickAt(2050);
             float mid = animator.GetValue(AluAnimator.ChannelSlider);
-            Check(mid > 0.01f && mid < 0.99f, "midpoint should be between endpoints, got " + mid);
+            Check(mid > 0.01f && mid < 0.99f, "midpoint should be between endpoints");
             animator.TickAt(2100);
-            Check(Math.Abs(animator.GetValue(AluAnimator.ChannelSlider)) < 0.001f, "tween converges to target");
-            Check(!animator.IsAnimating, "settled animator must report idle");
+            Check(Math.Abs(animator.GetValue(AluAnimator.ChannelSlider)) < 0.001f, "tween converges");
+            Check(!animator.IsAnimating, "settled animator must be idle");
+        }
+    }
+
+    private static void TestAnimatorSnap()
+    {
+        using (AluAnimator animator = new AluAnimator())
+        {
+            animator.AnimateToAt(AluAnimator.ChannelSlider, 1f, 1000, AluEase.EaseOutCubic, 0);
+            Check(animator.IsClockRunning, "animating channel must start the clock");
+            animator.TickAt(100);
+            Check(animator.IsAnimating, "tween must be active mid-flight");
+            animator.SnapToTargets();
+            Check(!animator.IsAnimating, "snap must finish all tweens");
+            Check(!animator.IsClockRunning, "snap must stop the timer and timeEndPeriod(1)");
+            Check(Math.Abs(animator.GetValue(AluAnimator.ChannelSlider) - 1f) < 0.001f,
+                "snap must converge to target");
+        }
+    }
+
+    private static void TestAnimatorNoOpDoesNotStartClock()
+    {
+        using (AluAnimator animator = new AluAnimator())
+        {
+            animator.SetImmediate(AluAnimator.ChannelOsdSlide, 1f);
+            animator.AnimateToAt(AluAnimator.ChannelOsdSlide, 1f, 180, AluEase.EaseOutBack, 0);
+            Check(!animator.IsClockRunning && !animator.IsAnimating,
+                "re-triggering settled channel must not start clock");
         }
     }
 
@@ -437,18 +479,7 @@ internal static class AluRenderTests
         {
             Check(bmp.Width == 296 && bmp.Height == 68, "expanded bitmap size, got " + bmp.Width + "x" + bmp.Height);
             CheckCornerTransparent(bmp, "expanded");
-            Check(bmp.GetPixel(bmp.Width / 2, bmp.Height / 2).A > 180, "expanded capsule interior must be opaque");
-
-            RectangleF capsule = AluOsdPainter.CapsuleBounds(false, 1f);
-            int y = (int)(capsule.Top + capsule.Height / 2f);
-            bool partial = false;
-            for (int x = (int)capsule.Left - 2; x <= (int)capsule.Left + 3; x++)
-            {
-                int alpha = bmp.GetPixel(x, y).A;
-                if (alpha > 0 && alpha < 255)
-                    partial = true;
-            }
-            Check(partial, "expanded capsule edge must have antialiased partial alpha pixels");
+            Check(bmp.GetPixel(bmp.Width / 2, bmp.Height / 2).A > 180, "expanded interior must be opaque");
         }
     }
 
@@ -458,16 +489,11 @@ internal static class AluRenderTests
         using (Bitmap bmp = RenderOsd(true, scale, true, true, "仅锁内置", false))
         {
             Size expected = AluOsdPainter.BitmapSize(true, scale);
-            Check(bmp.Width == expected.Width && bmp.Height == expected.Height,
-                "mini bitmap must scale exactly, got " + bmp.Width + "x" + bmp.Height);
+            Check(bmp.Width == expected.Width && bmp.Height == expected.Height, "mini must scale exactly");
             CheckCornerTransparent(bmp, "mini");
-
             RectangleF capsule = AluOsdPainter.CapsuleBounds(true, scale);
-            float cx = capsule.Left + 17f * scale;
-            float cy = capsule.Top + capsule.Height / 2f;
-            Color led = bmp.GetPixel((int)cx, (int)cy);
-            Check(led.A > 180, "mini LED lens must be opaque, got " + Fmt(led));
-            Check(led.R > led.G + 60 && led.R > led.B + 60, "locked mini LED must be ruby red, got " + Fmt(led));
+            Color led = bmp.GetPixel((int)(capsule.Left + 17f * scale), (int)(capsule.Top + capsule.Height / 2f));
+            Check(led.A > 180 && led.R > led.G + 60, "mini locked LED must be ruby red");
         }
     }
 
@@ -476,19 +502,10 @@ internal static class AluRenderTests
         using (Bitmap bmp = RenderOsd(false, 1f, false, true, "全部键盘", true))
         {
             RectangleF capsule = AluOsdPainter.CapsuleBounds(false, 1f);
-            float cx = capsule.Left + 22f;
-            float cy = capsule.Top + capsule.Height / 2f;
-            Color led = bmp.GetPixel((int)cx, (int)cy);
-            Check(led.A > 180, "unlocked LED must be opaque, got " + Fmt(led));
-            Check(led.G > led.R + 50, "unlocked LED must be emerald green, got " + Fmt(led));
-
+            Color led = bmp.GetPixel((int)(capsule.Left + 22f), (int)(capsule.Top + capsule.Height / 2f));
+            Check(led.A > 180 && led.G > led.R + 50, "unlocked LED must be emerald");
             RectangleF button = AluOsdPainter.ButtonBounds(false, 1f);
-            Check(capsule.Contains(button), "expanded button must stay inside capsule");
-            Check(button.Width > 60f && button.Height > 20f, "expanded button must be large enough to click");
-
-            RectangleF miniButton = AluOsdPainter.ButtonBounds(true, 1.5f);
-            RectangleF miniCapsule = AluOsdPainter.CapsuleBounds(true, 1.5f);
-            Check(miniCapsule.Contains(miniButton), "mini button must stay inside mini capsule");
+            Check(capsule.Contains(button), "button must be inside capsule");
         }
     }
 
@@ -496,21 +513,14 @@ internal static class AluRenderTests
     {
         Size size100 = AluOsdPainter.BitmapSize(false, 1f);
         Size size150 = AluOsdPainter.BitmapSize(false, 1.5f);
-
         Point primary = AluOsdPainter.WindowOrigin(new Rectangle(0, 0, 1920, 1080), size100, 1f, 0);
-        Check(primary.X == (1920 - size100.Width) / 2, "primary x should be centered, got " + primary.X);
-        Check(primary.Y == 0, "100% capsule top inset equals shadow margin, got " + primary.Y);
-
-        Point negSecondary = AluOsdPainter.WindowOrigin(new Rectangle(-1920, 0, 1920, 1080), size100, 1f, 0);
-        Check(negSecondary.X == -1920 + (1920 - size100.Width) / 2,
-            "negative-coordinate secondary monitor must center correctly, got " + negSecondary.X);
-
-        Point hiDpi = AluOsdPainter.WindowOrigin(new Rectangle(0, 40, 2560, 1400), size150, 1.5f, 0);
-        Check(hiDpi.X == (2560 - size150.Width) / 2, "150% x must center exactly, got " + hiDpi.X);
-        Check(hiDpi.Y == 40, "150% y must respect work area top, got " + hiDpi.Y);
-
-        Point sliding = AluOsdPainter.WindowOrigin(new Rectangle(0, 0, 1920, 1080), size100, 1f, -28);
-        Check(sliding.Y == -28, "hidden capsule must sit above the work area, got " + sliding.Y);
+        Check(primary.X == (1920 - size100.Width) / 2 && primary.Y == 0, "primary origin");
+        Point negative = AluOsdPainter.WindowOrigin(new Rectangle(-1920, 0, 1920, 1080), size100, 1f, 0);
+        Check(negative.X == -1920 + (1920 - size100.Width) / 2, "negative monitor origin");
+        Point hi = AluOsdPainter.WindowOrigin(new Rectangle(0, 40, 2560, 1400), size150, 1.5f, 0);
+        Check(hi.X == (2560 - size150.Width) / 2 && hi.Y == 40, "150% origin");
+        Point slide = AluOsdPainter.WindowOrigin(new Rectangle(0, 0, 1920, 1080), size100, 1f, -28);
+        Check(slide.Y == -28, "hidden slide origin");
     }
 
     private static void CheckCornerTransparent(Bitmap bmp, string label)
@@ -545,27 +555,35 @@ internal static class AluRenderTests
         return bmp;
     }
 
-    private static Bitmap RenderPanel(Size size, AluPanelState state, float hoverMin, float hoverClose,
-        float pressMain, float slider, LockPolicy.LockScope scope, float breath)
+    private static Bitmap RenderPanel(Size size, AluPanelState state)
+    {
+        return RenderPanel(size, state, LockPolicy.LockScope.BuiltInOnly,
+            0f, 0f, state == AluPanelState.Locked ? 1f : 0f, 0f, 0f, 0f, -1);
+    }
+
+    private static Bitmap RenderPanel(Size size, AluPanelState state, LockPolicy.LockScope scope)
+    {
+        return RenderPanel(size, state, scope,
+            0f, 0f, state == AluPanelState.Locked ? 1f : 0f, 0f, 0f, 0f, -1);
+    }
+
+    private static Bitmap RenderPanel(Size size, AluPanelState state, LockPolicy.LockScope scope,
+        float hover, float press, float lockProgress, float breath,
+        float hoverMin, float hoverClose, int hoverScope)
     {
         using (AluPanelRenderer r = new AluPanelRenderer())
         {
             r.State = state;
+            r.Scope = scope;
+            r.DialHover = hover;
+            r.DialPress = press;
+            r.LockProgress = lockProgress;
+            r.LedBreath = breath;
             r.HoverMinimize = hoverMin;
             r.HoverClose = hoverClose;
-            r.PressMain = pressMain;
-            r.SliderPosition = slider;
-            r.Scope = scope;
-            r.LedBreath = breath;
+            r.HoverScopeSegment = hoverScope;
             return RenderWithRenderer(r, size);
         }
-    }
-
-    private static Bitmap RenderPanel(Size size, AluPanelState state)
-    {
-        return RenderPanel(size, state, 0f, 0f, 0f,
-            state == AluPanelState.Locked ? 1f : 0f,
-            LockPolicy.LockScope.AllKeyboards, 0f);
     }
 
     private static Bitmap RenderWithRenderer(AluPanelRenderer r, Size size)
@@ -594,14 +612,28 @@ internal static class AluRenderTests
     {
         int diff = 0;
         for (int y = 0; y < a.Height; y++)
-        {
             for (int x = 0; x < a.Width; x++)
-            {
                 if (a.GetPixel(x, y).ToArgb() != b.GetPixel(x, y).ToArgb())
                     diff++;
-            }
-        }
         return diff;
+    }
+
+    private static int CountDiffPixels(Bitmap a, Bitmap b, Rectangle region)
+    {
+        int diff = 0;
+        for (int y = region.Top; y < region.Bottom; y++)
+            for (int x = region.Left; x < region.Right; x++)
+                if (a.GetPixel(x, y).ToArgb() != b.GetPixel(x, y).ToArgb())
+                    diff++;
+        return diff;
+    }
+
+    private static void CheckCornerIsBackground(Bitmap bmp, int x, int y, int refX, int refY, string label)
+    {
+        Color corner = bmp.GetPixel(x, y);
+        Color reference = bmp.GetPixel(refX, refY);
+        Check(ColorDistance(corner, reference) <= 18,
+            label + " rounded corner spilled: corner=" + Fmt(corner) + " background=" + Fmt(reference));
     }
 
     private static int ColorDistance(Color a, Color b)

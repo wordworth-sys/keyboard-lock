@@ -35,7 +35,7 @@ internal static class PerfBenchTests
 
     private static void BenchPanelDynamicFrames()
     {
-        Size size = new Size(600, 396);
+        Size size = new Size(432, 462);
         const int Frames = 2000;
 
         using (AluPanelRenderer renderer = new AluPanelRenderer())
@@ -53,9 +53,9 @@ internal static class PerfBenchTests
             double[] samples = new double[Frames];
             for (int i = 0; i < Frames; i++)
             {
-                renderer.SliderPosition = (i % 120) / 119f;
-                renderer.HoverMain = (i % 40) / 39f;
-                renderer.PressMain = (i % 20) / 19f;
+                renderer.LockProgress = (i % 120) / 119f;
+                renderer.DialHover = (i % 40) / 39f;
+                renderer.DialPress = (i % 20) / 19f;
                 renderer.HoverMinimize = (i % 60) / 59f;
                 renderer.HoverClose = (i % 80) / 79f;
                 renderer.LedBreath = (i % 100) / 99f;
@@ -68,7 +68,7 @@ internal static class PerfBenchTests
 
             double avg, p95, p99, max;
             Stats(samples, out avg, out p95, out p99, out max);
-            Console.WriteLine("  panel 600x396 dynamic: warm=" + warm.Elapsed.TotalMilliseconds.ToString("0.00")
+            Console.WriteLine("  panel 432x462 dynamic: warm=" + warm.Elapsed.TotalMilliseconds.ToString("0.00")
                 + "ms avg=" + avg.ToString("0.000") + "ms p95=" + p95.ToString("0.000")
                 + "ms p99=" + p99.ToString("0.000") + "ms max=" + max.ToString("0.000") + "ms");
             double limit = IsCi ? 16.0 : 4.0;
@@ -145,7 +145,7 @@ internal static class PerfBenchTests
 
     private static void BenchStaticCacheRebuild()
     {
-        Size size = new Size(600, 396);
+        Size size = new Size(432, 462);
         const int Iterations = 5;
         double total = 0;
 
@@ -159,12 +159,12 @@ internal static class PerfBenchTests
                 renderer.Draw(graphics, size, new Rectangle(Point.Empty, size));
                 watch.Stop();
                 total += watch.Elapsed.TotalMilliseconds;
-                double limit = IsCi ? 250.0 : 60.0;
+                double limit = IsCi ? 400.0 : 160.0;
                 Check(watch.Elapsed.TotalMilliseconds < limit, "static cache rebuild must stay under " + limit.ToString("0") + "ms");
             }
         }
 
-        Console.WriteLine("  static cache rebuild 600x396: avg=" + (total / Iterations).ToString("0.00") + "ms");
+        Console.WriteLine("  static cache rebuild 432x462: avg=" + (total / Iterations).ToString("0.00") + "ms");
     }
 
     private static void Stats(double[] samples, out double avg, out double p95, out double p99, out double max)

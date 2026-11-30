@@ -116,6 +116,7 @@ public class KeyboardLockForm : Form
         panelView = new AluPanelView();
         panelView.Dock = DockStyle.Fill;
         panelView.ToggleRequested += delegate { ToggleLock(); };
+        panelView.ScopeRequested += delegate(LockPolicy.LockMode mode) { SetLockMode(mode); };
         panelView.MinimizeRequested += delegate { WindowState = FormWindowState.Minimized; };
         panelView.CloseToTrayRequested += delegate { HideToTray(); };
         panelView.DragRequested += delegate { StartWindowDrag(); };
@@ -168,8 +169,8 @@ public class KeyboardLockForm : Form
         if (scale <= 0f)
             scale = 1f;
 
-        int width = (int)Math.Round(400 * scale);
-        int height = (int)Math.Round(264 * scale);
+        int width = (int)Math.Round(288 * scale);
+        int height = (int)Math.Round(308 * scale);
         ClientSize = new Size(width, height);
 
         int radius = (int)Math.Round(16 * scale);
@@ -633,6 +634,7 @@ public class KeyboardLockForm : Form
             return;
 
         // 线程意外死亡但 hookId 尚未清零：立即视为钩子不可用，先清锁再重装。
+        bool wasLocked = KeyboardHook.IsLocked;
         hookAvailable = false;
         hookError = 1460;
         KeyboardHook.SetLocked(false);
@@ -640,6 +642,8 @@ public class KeyboardLockForm : Form
         UpdateMenus();
         UpdateTrayText();
         UpdatePanelState();
+        if (wasLocked && osd != null)
+            RefreshOsd();
         ReinstallHook(true);
     }
 
@@ -868,6 +872,15 @@ public class KeyboardLockForm : Form
         }
 
         base.OnFormClosing(e);
+    }
+
+    protected override void OnFormClosed(FormClosedEventArgs e)
+    {
+        base.OnFormClosed(e);
+
+        // 静默模式使用无参 Application.Run()：任务管理器关闭或系统关机时须显式结束消息循环。
+        if (silentStart)
+            Application.Exit();
     }
 
     protected override void WndProc(ref Message m)
