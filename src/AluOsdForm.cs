@@ -60,6 +60,7 @@ internal sealed class AluOsdForm : Form
     private int bitmapX;
     private int bitmapY;
     private float breathPhase;
+    private bool resourcesReleased;
 
     /// <summary>点击胶囊上的解锁/重新锁定按钮。</summary>
     public event EventHandler ToggleRequested;
@@ -135,18 +136,41 @@ internal sealed class AluOsdForm : Form
         autoHideTimer.Stop();
         hotZoneTimer.Stop();
         breathTimer.Stop();
+        if (IsHandleCreated)
+            ShowWindow(Handle, SW_HIDE);
+        visible = false;
+        Dispose();
+    }
+
+    protected override void Dispose(bool disposing)
+    {
+        if (disposing)
+            ReleaseResources();
+        base.Dispose(disposing);
+    }
+
+    private void ReleaseResources()
+    {
+        if (resourcesReleased)
+            return;
+        resourcesReleased = true;
+
+        autoHideTimer.Stop();
+        autoHideTimer.Dispose();
+        hotZoneTimer.Stop();
+        hotZoneTimer.Dispose();
+        breathTimer.Stop();
+        breathTimer.Dispose();
+
         animator.Frame -= OnAnimatorFrame;
         animator.Dispose();
         surface.Dispose();
+
         if (fonts != null)
         {
             fonts.Dispose();
             fonts = null;
         }
-        if (IsHandleCreated)
-            ShowWindow(Handle, SW_HIDE);
-        visible = false;
-        Dispose();
     }
 
     private void ShowPersistentMini()
@@ -157,6 +181,7 @@ internal sealed class AluOsdForm : Form
         SetMode(true);
         EnsureVisible();
         AnimateShow();
+        breathPhase = 0f;
         model.LedBreath = 0.5f;
         breathTimer.Start();
         ComposeAndUpdate();
@@ -165,6 +190,7 @@ internal sealed class AluOsdForm : Form
     private void ShowTransient(int durationMs)
     {
         breathTimer.Stop();
+        model.LedBreath = 0f;
         hotZoneTimer.Stop();
         hideWhenSettled = false;
         SetMode(false);
@@ -261,7 +287,6 @@ internal sealed class AluOsdForm : Form
             return;
 
         surface.Clear();
-        model.LedBreath = breathPhase;
         AluOsdPainter.Draw(graphics, mini, model, scale, fonts);
 
         float slide = animator.GetValue(AluAnimator.ChannelOsdSlide);

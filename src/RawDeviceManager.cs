@@ -149,9 +149,11 @@ internal static class RawDeviceManager
                 }
             }
 
+            // externalCount 存的是"外接 + 虚拟"合并值，比较时也要用合并值，否则有虚拟键盘时每次刷新都误报变更。
+            int externalTotal = external + virt;
             bool changed = found.Length != devices.Length
                 || builtIn != builtInCount
-                || external != externalCount
+                || externalTotal != externalCount
                 || virt != virtualCount
                 || unknown != unknownCount;
 
@@ -159,7 +161,7 @@ internal static class RawDeviceManager
             Volatile.Write(ref kindMap, map);
             Volatile.Write(ref builtInCount, builtIn);
             // 虚拟键盘与外接键盘同等待遇：Auto 判定只看"有没有可放行的外部输入源"。
-            Volatile.Write(ref externalCount, external + virt);
+            Volatile.Write(ref externalCount, externalTotal);
             Volatile.Write(ref virtualCount, virt);
             Volatile.Write(ref unknownCount, unknown);
 

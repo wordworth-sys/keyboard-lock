@@ -11,6 +11,8 @@ internal sealed class PassphraseDialog : Form
     private readonly TextBox input;
     private readonly Label error;
     private readonly Button saveButton;
+    private Font dialogFont;
+    private bool fontReleased;
 
     /// <summary>确认后的合法口令（小写）。</summary>
     public string Passphrase { get; private set; }
@@ -25,7 +27,8 @@ internal sealed class PassphraseDialog : Form
         MinimizeBox = false;
         ShowInTaskbar = false;
         ClientSize = new Size(392, 178);
-        Font = new Font("Microsoft YaHei UI", 9F);
+        dialogFont = new Font("Microsoft YaHei UI", 9F);
+        Font = dialogFont;
         BackColor = Color.FromArgb(0xF4, 0xF6, 0xF9);
 
         Label caption = new Label();
@@ -71,6 +74,18 @@ internal sealed class PassphraseDialog : Form
         AcceptButton = saveButton;
         CancelButton = cancelButton;
         ActiveControl = input;
+    }
+
+    protected override void Dispose(bool disposing)
+    {
+        base.Dispose(disposing);
+
+        if (disposing && !fontReleased && dialogFont != null)
+        {
+            fontReleased = true;
+            dialogFont.Dispose();
+            dialogFont = null;
+        }
     }
 
     private void OnSave(object sender, EventArgs e)

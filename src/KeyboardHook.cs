@@ -473,6 +473,8 @@ internal static class KeyboardHook
                     // 线程计时器必须传 nIDEvent=0，由系统生成唯一 ID；传非零但不存在的 ID 会被忽略并另生成 ID，
                     // 之后用常量去比对 WM_TIMER.wParam 将永远失败。
                     probeTimerId = SetTimer(IntPtr.Zero, IntPtr.Zero, ProbeIntervalMs, IntPtr.Zero);
+                    // 若计时器创建失败（系统资源耗尽），心跳自检不可用但锁定仍有效；
+                    // 不在钩子线程立刻触发重装，避免 SetTimer 持续失败时形成重装风暴。
 
                     // 低层钩子回调在本线程从 GetMessage 中取消息时被调用；收到 WM_QUIT 时 GetMessage 返回 0。
                     try
@@ -718,6 +720,11 @@ internal static class KeyboardHook
     {
         KillAckTimer();
         ackTimerId = SetTimer(IntPtr.Zero, IntPtr.Zero, (uint)milliseconds, IntPtr.Zero);
+        if (ackTimerId == IntPtr.Zero)
+        {
+            // 无法创建回执计时器时不能把探针永远挂在 pending，否则后续探针全部被拒绝。
+            watchdog.CancelPending();
+        }
     }
 
     private static void KillAckTimer()

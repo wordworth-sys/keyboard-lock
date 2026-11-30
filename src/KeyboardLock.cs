@@ -597,6 +597,11 @@ public class KeyboardLockForm : Form
         else
             retryCountdown = 0;
 
+        // 睡眠 / 坞站变化后设备拓扑可能已变；Raw Input 也可能重装失败。
+        // 必须重新枚举并发布范围，否则 Auto 会停留在旧的 BuiltInOnly，Unknown 设备全部放行 → 假锁。
+        RefreshTopology();
+        ApplyScope();
+
         UpdateMenus();
         UpdateTrayText();
         UpdatePanelState();

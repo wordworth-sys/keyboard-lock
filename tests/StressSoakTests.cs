@@ -418,19 +418,29 @@ internal static class StressSoakTests
                     }
                 }
 
-                // 1,400 次锁/解切换（跨设备热键）
+                // 1,400 次锁/解切换（跨设备热键）+ 对应面板 UI 状态切换
                 for (int i = 0; i < SoakLockCyclesPerDay; i++)
                 {
                     locked = ForceHotkey(lockFilter, locked, ref time, ref lockToggles);
+                    renderer.State = locked ? AluPanelState.Locked : AluPanelState.Unlocked;
+                    renderer.SliderPosition = locked ? 1f : 0f;
+                    renderer.Draw(graphics, panelSize, new Rectangle(Point.Empty, panelSize));
                 }
 
-                // 1,400 次 OSD 分层窗口 DIB 创建 / UpdateLayeredWindow 全链路
+                // 1,400 次 OSD 分层窗口 DIB 创建 / UpdateLayeredWindow 全链路（迷你/展开交替重建表面）
                 for (int i = 0; i < SoakOsdPerDay; i++)
                 {
+                    bool miniCycle = (i & 3) == 0;
+                    Size cycleSize = AluOsdPainter.BitmapSize(miniCycle, 1f);
+                    if (!surface.EnsureSize(cycleSize.Width, cycleSize.Height))
+                    {
+                        failures++;
+                        Console.WriteLine("  FAIL: OSD surface resize failed");
+                    }
                     surface.Clear();
                     osdModel.HoverButton = (i & 1) == 0;
                     osdModel.LedBreath = (i % 100) / 99f;
-                    AluOsdPainter.Draw(surface.Graphics, (i & 3) == 0, osdModel, 1f, fonts);
+                    AluOsdPainter.Draw(surface.Graphics, miniCycle, osdModel, 1f, fonts);
                     surface.Update(hwnd, i & 7, i & 3, 220);
                 }
 
@@ -499,7 +509,8 @@ internal static class StressSoakTests
                 + " private_drift=" + privateDrift.ToString("0.00") + "%");
 
             Check(probes == 20160, "soak must run 20,160 probes, got " + probes);
-            Check(lockToggles >= 1400, "soak must run >=1,400 lock toggles, got " + lockToggles);
+            Check(probeFaults == 504, "soak must detect 504 simulated hook losses, got " + probeFaults);
+            Check(lockToggles == 1400, "soak must run 1,400 lock toggles, got " + lockToggles);
             Check(frameIndex >= 100000, "soak must render >=100,000 frames, got " + frameIndex);
             Check(gdiDelta == 0, "GDI net growth must be 0, got " + gdiDelta);
             Check(userDelta == 0, "USER net growth must be 0, got " + userDelta);
