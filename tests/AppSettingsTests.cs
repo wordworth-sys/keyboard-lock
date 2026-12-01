@@ -23,7 +23,7 @@ internal static class AppSettingsTests
             Case("A9 SaveTo 自动创建不存在的多级目录", TestSaveCreatesDirectory),
             Case("A10 序列化文本稳定、口令始终小写、无 BOM", TestSerializedTextStable),
             Case("A11 带 BOM 的 UTF-8 配置仍能正确解析", TestUtf8BomFileLoads),
-            Case("A12 LockMode/OsdMode 全枚举往返与非法值回退", TestEnumRoundTripAndFallback),
+            Case("A12 OsdMode 往返与非法值回退，并忽略旧版 LockMode 键", TestEnumRoundTripAndLegacyCompat),
         };
 
         foreach (var t in tests)
@@ -47,7 +47,6 @@ internal static class AppSettingsTests
             string path = Path.Combine(dir, "missing.ini");
             AppSettings.LoadFrom(path);
             Check(AppSettings.Passphrase == "unlock", "default passphrase, got " + AppSettings.Passphrase);
-            Check(AppSettings.LockMode == LockPolicy.LockMode.Auto, "default LockMode should be Auto");
             Check(AppSettings.OsdMode == LockPolicy.OsdMode.AutoHide, "default OsdMode should be AutoHide");
             Check(!File.Exists(path), "loading a missing file must not create it");
         }
@@ -85,12 +84,10 @@ internal static class AppSettingsTests
             string path = Path.Combine(dir, "config.ini");
             AppSettings.LoadFrom(path);
             Check(AppSettings.SetPassphrase("Abc123"), "SetPassphrase should persist");
-            Check(AppSettings.SetLockMode(LockPolicy.LockMode.ExternalOnly), "SetLockMode should persist");
             Check(AppSettings.SetOsdMode(LockPolicy.OsdMode.PinnedWhileLocked), "SetOsdMode should persist");
 
             AppSettings.LoadFrom(path);
             Check(AppSettings.Passphrase == "abc123", "round-trip passphrase, got " + AppSettings.Passphrase);
-            Check(AppSettings.LockMode == LockPolicy.LockMode.ExternalOnly, "round-trip LockMode");
             Check(AppSettings.OsdMode == LockPolicy.OsdMode.PinnedWhileLocked, "round-trip OsdMode");
         }
         finally
@@ -123,10 +120,9 @@ internal static class AppSettingsTests
         try
         {
             string path = Path.Combine(dir, "config.ini");
-            File.WriteAllText(path, "\u0000\u0001 not a config\n===\nUnlockPassphrase=\nLockMode=\nOsdMode=???\n", Encoding.UTF8);
+            File.WriteAllText(path, "\u0000\u0001 not a config\n===\nUnlockPassphrase=\nOsdMode=???\n", Encoding.UTF8);
             AppSettings.LoadFrom(path);
             Check(AppSettings.Passphrase == "unlock", "empty passphrase should fall back");
-            Check(AppSettings.LockMode == LockPolicy.LockMode.Auto, "empty LockMode should fall back Auto");
             Check(AppSettings.OsdMode == LockPolicy.OsdMode.AutoHide, "unknown OsdMode should fall back AutoHide");
         }
         finally
@@ -145,7 +141,6 @@ internal static class AppSettingsTests
                 "# comment\r\n[Settings]\r\nlockmode=BuiltInOnly\r\nOSDMODE=PinnedWhileLocked\r\nUnlockPassphrase=Nump4\r\nUnknownKey=whatever\r\n",
                 Encoding.UTF8);
             AppSettings.LoadFrom(path);
-            Check(AppSettings.LockMode == LockPolicy.LockMode.BuiltInOnly, "case-insensitive LockMode");
             Check(AppSettings.OsdMode == LockPolicy.OsdMode.PinnedWhileLocked, "case-insensitive OsdMode");
             Check(AppSettings.Passphrase == "nump4", "passphrase lowercased");
         }
@@ -201,7 +196,7 @@ internal static class AppSettingsTests
             AppSettings.SetPassphrase("MiXeD1");
             string text = AppSettings.ToIniText();
             Check(text.IndexOf("UnlockPassphrase=mixed1", StringComparison.Ordinal) >= 0, "serialized passphrase must be lowercase");
-            Check(text.IndexOf("LockMode=Auto", StringComparison.Ordinal) >= 0, "serialized LockMode token");
+            Check(text.IndexOf("LockMode=", StringComparison.Ordinal) < 0, "serialized settings must omit LockMode");
             Check(text.IndexOf("OsdMode=AutoHide", StringComparison.Ordinal) >= 0, "serialized OsdMode token");
 
             byte[] bytes = File.ReadAllBytes(path);
@@ -219,7 +214,7 @@ internal static class AppSettingsTests
         try
         {
             string path = Path.Combine(dir, "config.ini");
-            string text = "UnlockPassphrase=bomtest\r\nLockMode=AllKeyboards\r\n";
+            string text = "UnlockPassphrase=bomtest\r\nOsdMode=PinnedWhileLocked\r\n";
             File.WriteAllBytes(path, new UTF8Encoding(true).GetPreamble());
             byte[] body = new UTF8Encoding(false).GetBytes(text);
             using (FileStream fs = new FileStream(path, FileMode.Append, FileAccess.Write))
@@ -227,7 +222,7 @@ internal static class AppSettingsTests
 
             AppSettings.LoadFrom(path);
             Check(AppSettings.Passphrase == "bomtest", "BOM file passphrase, got " + AppSettings.Passphrase);
-            Check(AppSettings.LockMode == LockPolicy.LockMode.AllKeyboards, "BOM file LockMode");
+            Check(AppSettings.OsdMode == LockPolicy.OsdMode.PinnedWhileLocked, "BOM file OsdMode");
         }
         finally
         {
@@ -235,20 +230,26 @@ internal static class AppSettingsTests
         }
     }
 
-    private static void TestEnumRoundTripAndFallback()
+    private static void TestEnumRoundTripAndLegacyCompat()
     {
         string dir = NewTempDir();
         try
         {
             string path = Path.Combine(dir, "config.ini");
+            File.WriteAllText(path,
+                "UnlockPassphrase=keepme\r\nLockMode=BuiltInOnly\r\nOsdMode=PinnedWhileLocked\r\n",
+                Encoding.UTF8);
             AppSettings.LoadFrom(path);
-            AppSettings.SetLockMode(LockPolicy.LockMode.AllKeyboards);
-            AppSettings.LoadFrom(path);
-            Check(AppSettings.LockMode == LockPolicy.LockMode.AllKeyboards, "AllKeyboards round-trip");
+            Check(AppSettings.Passphrase == "keepme", "legacy config should preserve passphrase");
+            Check(AppSettings.OsdMode == LockPolicy.OsdMode.PinnedWhileLocked, "legacy config should preserve OsdMode");
 
-            File.WriteAllText(path, "LockMode=SomethingElse\r\nOsdMode=SomethingElse\r\n", Encoding.UTF8);
+            Check(AppSettings.SetOsdMode(LockPolicy.OsdMode.AutoHide), "SetOsdMode should persist");
+            string rewritten = File.ReadAllText(path, Encoding.UTF8);
+            Check(rewritten.IndexOf("LockMode=", StringComparison.Ordinal) < 0,
+                "saving should not emit legacy LockMode");
+
+            File.WriteAllText(path, "OsdMode=SomethingElse\r\n", Encoding.UTF8);
             AppSettings.LoadFrom(path);
-            Check(AppSettings.LockMode == LockPolicy.LockMode.Auto, "unknown LockMode should fall back Auto");
             Check(AppSettings.OsdMode == LockPolicy.OsdMode.AutoHide, "unknown OsdMode should fall back AutoHide");
         }
         finally

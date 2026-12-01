@@ -7,7 +7,7 @@ using System.Runtime.InteropServices;
 namespace KeyboardLock.Alu
 {
     /// <summary>
-    /// 方案 B 中央同心圆电源拨盘：
+    /// 中央同心圆电源拨盘：
     ///   · 外层 142dp 铣削凹槽 + 126dp 360° 光导环（绿 / 红宝石呼吸 / 琥珀）；
     ///   · 内层 114dp 车削金属圆键，按 DPI 预渲染为 normal / locked / unavailable 三张位图；
     ///   · 圆键用极坐标圆锥反光 + 同心 CD 纹生成，锁定后物理下沉 2dp。

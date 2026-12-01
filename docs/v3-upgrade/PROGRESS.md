@@ -229,3 +229,20 @@
   - `scripts\install-interception.ps1` 在安装前校验安装器 Authenticode 签名，`NotSigned`/`Invalid` 时直接拒绝并说明原因（卸载路径不受影响）。
 - **影响**：本机继续使用免驱动「全部键盘」模式；只有拿到带有效签名、可在 Secure Boot / DSE 下加载的可信构建后，才可通过脚本启用单键盘分流。
 - **下载位置**：`%TEMP%\KeyboardLock.Interception.v1.0.1\`（仅用于核查，未执行）。
+
+---
+
+## v3.2.0 彻底收口：纯粹免驱动全键盘锁（2026-12-01）
+
+- **决策背景**：官方 Interception v1.0.1 全部内核驱动未签名且社区无免费 WHQL 替代品，按用户拍板收口为纯粹、零驱动、单文件的全键盘锁，清理所有不可落地的驱动与置灰占位代码。
+- **精简与删除**：移除 `src/InterceptionBackend.cs`、`src/RawDeviceManager.cs`、`src/alu/AluScopeBarPainter.cs`、`scripts/install-interception.ps1`、`tests/InterceptionTests.cs`、`tests/RawDeviceManagerTests.cs` 及临时解压包 `%TEMP%\KeyboardLock.Interception.v1.0.1\`。
+- **核心与界面**：
+  - `KeyFilter` / `KeyboardHook` / `LockPolicy` / `AppSettings` 回归单通道全键盘保护与极简便携配置（向下兼容并忽略旧版 `LockMode` 键）。
+  - 主面板收紧为 **288×264** 逻辑像素（圆盘中心 `(144, 128)`，页脚键帽 `y=216`），删除「内置 | 全部 | 外接」占位条与托盘范围子菜单。
+  - OSD 展开状态药丸双态统一 5 字对称文案：「键盘已放行」/「按键已屏蔽」（异常态「检查安全软件」）；迷你常驻胶囊显示「键盘已锁定」。
+- **最终实测**：
+  - 双构建：`build.ps1` 与 `dotnet build -c Release -t:Rebuild` 均 **0 警告 0 错误**，版本号 `3.2.0.0`。
+  - 7 组回归：`KeyFilter 41` / `AppSettings 12` / `ProbeWatchdog 11` / `Hook 集成 SKIPPED(headless/UIPI)` / `Render 20` / `PerfBench`（432×396 动态帧 `p95=3.230ms`、OSD `p95=2.449ms`、静态重建 `57.32ms`）/ `Leak`（480 次循环 `gdi=18->18 user=14->14`）。
+  - 实拍与截图：检查 100% `288×264`、150% `432×396`、展开/迷你 OSD 均无裁剪与文字溢出，更新 `assets\screenshot.png` 与 `assets\screenshot-locked.png`。
+  - 压测 `run-stress.ps1 --all`：100 万按键 `33.1ns/event`，残留 `0/0/0`，堆增长 `0 KB`；UI 帧 `p95=1.538ms`；7 天等效压测 `109.5s`，`frame p95=1.512ms`，`gdi_delta=0 user_delta=0`，`heap_growth=0.03%`，`private_drift=0.27%`。
+- **文档**：重写 `README.md` 并确保零内部开发代号。

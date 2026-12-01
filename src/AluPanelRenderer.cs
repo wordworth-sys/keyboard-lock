@@ -6,12 +6,12 @@ using System.Drawing.Imaging;
 namespace KeyboardLock.Alu
 {
     /// <summary>
-    /// 方案 B 面板渲染器：「Mac Unibody 同心圆电源键魔方」。
+    /// 面板渲染器：「Mac Unibody 同心圆电源键」。
     ///
     /// 分层：
-    ///   · Static Cache：机身 + 拉丝纹 + 标题栏底板 + 圆盘铣削凹槽 + 药丸外壳 + 键帽 + 窗口键槽；
+    ///   · Static Cache：机身 + 拉丝纹 + 标题栏底板 + 圆盘铣削凹槽 + 键帽 + 窗口键槽；
     ///   · Pre-rendered Discs：车削金属圆键 normal / locked / unavailable 三张位图（DPI 变化时重建）；
-    ///   · Dynamic Overlay：360° 光导环与呼吸、圆键下沉/悬停、三段药丸选中态、标题、窗口键悬停。
+    ///   · Dynamic Overlay：360° 光导环与呼吸、圆键下沉/悬停、窗口键悬停。
     ///
     /// 局部重绘：只处理与 clip 相交的动态区块；空闲时窗口键不再重画。
     /// </summary>
@@ -31,27 +31,11 @@ namespace KeyboardLock.Alu
         private Bitmap glowLockedCache;
         private Bitmap glowDisabledCache;
         private Bitmap discShadowCache;
-        private Bitmap scopeCache;
-        private LockPolicy.LockScope scopeCacheScope;
-        private AluPanelState scopeCacheState;
-        private bool scopeCachePerDevice;
-        private float scopeCacheScale = -1f;
         private float visualCacheScale = -1f;
         private ImageAttributes glowAttributes;
         private bool disposed;
 
-        public AluPanelRenderer()
-        {
-            // 现有 288×308 视觉测试默认覆盖三段可直选的完整形态；
-            // 免驱动模式由主窗体显式设为 false。
-            PerDeviceSupported = true;
-        }
-
         public AluPanelState State { get; set; }
-        public LockPolicy.LockScope Scope { get; set; }
-
-        /// <summary>当前后端是否支持单键盘分流；false 时「内置 / 外接」呈磨砂禁用态。</summary>
-        public bool PerDeviceSupported { get; set; }
 
         /// <summary>圆盘锁定下沉进度 0..1（180ms 缓动）。</summary>
         public float LockProgress { get; set; }
@@ -71,15 +55,6 @@ namespace KeyboardLock.Alu
         /// <summary>锁定态红宝石光导环呼吸相位 0..1。</summary>
         public float LedBreath { get; set; }
 
-        private int hoverScopeSegment = -1;
-
-        /// <summary>范围药丸当前悬停段：-1 无，0 内置，1 全部，2 外接。</summary>
-        public int HoverScopeSegment
-        {
-            get { return hoverScopeSegment; }
-            set { hoverScopeSegment = value; }
-        }
-
         public AluMetrics Metrics
         {
             get
@@ -96,12 +71,6 @@ namespace KeyboardLock.Alu
         public Rectangle DialBounds
         {
             get { return Bounds(Metrics.DialOuter, AluDialPainter.GlowPadding * Metrics.Scale); }
-        }
-
-        /// <summary>三段药丸区域（含外壳投影）。</summary>
-        public Rectangle ScopeBounds
-        {
-            get { return Bounds(Metrics.ScopeBar, 5f * Metrics.Scale); }
         }
 
         public Rectangle WindowControlsBounds
@@ -143,16 +112,6 @@ namespace KeyboardLock.Alu
                         discShadowCache, glowAttributes);
                 }
 
-                if (c.IntersectsWith(ScopeBounds))
-                {
-                    EnsureScopeCache();
-                    if (scopeCache != null)
-                        g.DrawImageUnscaled(scopeCache,
-                            (int)Math.Round(m.ScopeBar.Left), (int)Math.Round(m.ScopeBar.Top));
-                    AluScopeBarPainter.DrawOverlay(g, m, fonts, Scope, State, HoverScopeSegment,
-                        LedBreath, PerDeviceSupported);
-                }
-
                 // 窗口键正常态已在静态缓存中；只有悬停动画期间才重画。
                 if ((HoverMinimize > 0.002f || HoverClose > 0.002f)
                     && c.IntersectsWith(WindowControlsBounds))
@@ -175,14 +134,6 @@ namespace KeyboardLock.Alu
 
             if (m.DialContains(point))
                 return AluHitTarget.Dial;
-
-            int segment = m.ScopeSegmentAt(point);
-            if (segment == 0)
-                return AluHitTarget.ScopeBuiltIn;
-            if (segment == 1)
-                return AluHitTarget.ScopeAll;
-            if (segment == 2)
-                return AluHitTarget.ScopeExternal;
 
             if (m.TitleBar.Contains(point))
                 return AluHitTarget.TitleBar;
@@ -217,7 +168,6 @@ namespace KeyboardLock.Alu
 
             ReleaseStaticCache();
             DisposeVisualCaches();
-            DisposeScopeCache();
             if (glowAttributes != null)
             {
                 glowAttributes.Dispose();
@@ -245,7 +195,6 @@ namespace KeyboardLock.Alu
 
                 ReleaseStaticCache();
                 DisposeVisualCaches();
-                DisposeScopeCache();
             }
 
             if (fonts == null)
@@ -276,33 +225,6 @@ namespace KeyboardLock.Alu
             glowLockedCache = AluDialPainter.RenderGlowBitmap(metrics, AluPanelState.Locked);
             glowDisabledCache = AluDialPainter.RenderGlowBitmap(metrics, AluPanelState.Unavailable);
             discShadowCache = AluDialPainter.RenderDiscShadowBitmap(metrics);
-        }
-
-        private void EnsureScopeCache()
-        {
-            if (scopeCacheScale == metrics.Scale
-                && scopeCacheScope == Scope
-                && scopeCacheState == State
-                && scopeCachePerDevice == PerDeviceSupported
-                && scopeCache != null)
-                return;
-
-            DisposeScopeCache();
-            scopeCacheScale = metrics.Scale;
-            scopeCacheScope = Scope;
-            scopeCacheState = State;
-            scopeCachePerDevice = PerDeviceSupported;
-            scopeCache = AluScopeBarPainter.RenderBaseBitmap(metrics, fonts, Scope, State, PerDeviceSupported);
-        }
-
-        private void DisposeScopeCache()
-        {
-            if (scopeCache != null)
-            {
-                scopeCache.Dispose();
-                scopeCache = null;
-            }
-            scopeCacheScale = -1f;
         }
 
         private void DisposeVisualCaches()
@@ -351,7 +273,6 @@ namespace KeyboardLock.Alu
                     }
 
                     AluDialPainter.DrawGrooveStatic(g, metrics);
-                    AluScopeBarPainter.DrawShell(g, metrics);
                     AluFooterPainter.Draw(g, metrics, fonts);
                     AluTitleBarPainter.DrawTitle(g, metrics, fonts);
                     AluTitleBarPainter.DrawWindowSlot(g, metrics);

@@ -30,7 +30,6 @@ internal static class AppSettings
     private static bool loaded;
     private static string configPath;
     private static string passphrase = DefaultPassphrase;
-    private static LockPolicy.LockMode lockMode = LockPolicy.LockMode.Auto;
     private static LockPolicy.OsdMode osdMode = LockPolicy.OsdMode.AutoHide;
 
     /// <summary>当前口令（已归一化为小写 ASCII 字母/数字）。</summary>
@@ -41,17 +40,6 @@ internal static class AppSettings
             EnsureLoaded();
             lock (sync)
                 return passphrase;
-        }
-    }
-
-    /// <summary>用户配置的锁定模式（Auto 会再经 <see cref="LockPolicy.ResolveScope"/> 解析）。</summary>
-    public static LockPolicy.LockMode LockMode
-    {
-        get
-        {
-            EnsureLoaded();
-            lock (sync)
-                return lockMode;
         }
     }
 
@@ -103,16 +91,6 @@ internal static class AppSettings
         lock (sync)
         {
             passphrase = NormalizePassphrase(value);
-            return SaveLocked(configPath);
-        }
-    }
-
-    public static bool SetLockMode(LockPolicy.LockMode value)
-    {
-        EnsureLoaded();
-        lock (sync)
-        {
-            lockMode = value;
             return SaveLocked(configPath);
         }
     }
@@ -212,10 +190,9 @@ internal static class AppSettings
     private static string ToIniTextLocked()
     {
         StringBuilder sb = new StringBuilder(160);
-        sb.Append("# KeyboardLock v3 portable settings").Append("\r\n");
+        sb.Append("# KeyboardLock portable settings").Append("\r\n");
         sb.Append("# UnlockPassphrase: 4~16 ASCII letters/digits").Append("\r\n");
         sb.Append("UnlockPassphrase=").Append(passphrase).Append("\r\n");
-        sb.Append("LockMode=").Append(LockModeToken(lockMode)).Append("\r\n");
         sb.Append("OsdMode=").Append(OsdModeToken(osdMode)).Append("\r\n");
         return sb.ToString();
     }
@@ -307,26 +284,9 @@ internal static class AppSettings
 
             if (string.Equals(key, "UnlockPassphrase", StringComparison.OrdinalIgnoreCase))
                 passphrase = NormalizePassphrase(value);
-            else if (string.Equals(key, "LockMode", StringComparison.OrdinalIgnoreCase))
-                lockMode = ParseLockMode(value);
             else if (string.Equals(key, "OsdMode", StringComparison.OrdinalIgnoreCase))
                 osdMode = ParseOsdMode(value);
         }
-    }
-
-    private static LockPolicy.LockMode ParseLockMode(string value)
-    {
-        string v = value == null ? string.Empty : value.Trim();
-        if (string.Equals(v, "BuiltInOnly", StringComparison.OrdinalIgnoreCase)
-            || string.Equals(v, "BuiltIn", StringComparison.OrdinalIgnoreCase))
-            return LockPolicy.LockMode.BuiltInOnly;
-        if (string.Equals(v, "AllKeyboards", StringComparison.OrdinalIgnoreCase)
-            || string.Equals(v, "All", StringComparison.OrdinalIgnoreCase))
-            return LockPolicy.LockMode.AllKeyboards;
-        if (string.Equals(v, "ExternalOnly", StringComparison.OrdinalIgnoreCase)
-            || string.Equals(v, "External", StringComparison.OrdinalIgnoreCase))
-            return LockPolicy.LockMode.ExternalOnly;
-        return LockPolicy.LockMode.Auto;
     }
 
     private static LockPolicy.OsdMode ParseOsdMode(string value)
@@ -338,17 +298,6 @@ internal static class AppSettings
         return LockPolicy.OsdMode.AutoHide;
     }
 
-    private static string LockModeToken(LockPolicy.LockMode mode)
-    {
-        if (mode == LockPolicy.LockMode.BuiltInOnly)
-            return "BuiltInOnly";
-        if (mode == LockPolicy.LockMode.AllKeyboards)
-            return "AllKeyboards";
-        if (mode == LockPolicy.LockMode.ExternalOnly)
-            return "ExternalOnly";
-        return "Auto";
-    }
-
     private static string OsdModeToken(LockPolicy.OsdMode mode)
     {
         return mode == LockPolicy.OsdMode.PinnedWhileLocked ? "PinnedWhileLocked" : "AutoHide";
@@ -357,7 +306,6 @@ internal static class AppSettings
     private static void ResetDefaultsLocked()
     {
         passphrase = DefaultPassphrase;
-        lockMode = LockPolicy.LockMode.Auto;
         osdMode = LockPolicy.OsdMode.AutoHide;
     }
 }

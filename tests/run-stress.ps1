@@ -1,4 +1,4 @@
-# 编译并运行暴力混沌 / UI 折腾 / 7 天等效压测。
+﻿# 编译并运行暴力混沌 / UI 折腾 / 7 天等效压测。
 # 用法：.\tests\run-stress.ps1 --all
 #       .\tests\run-stress.ps1 --chaos
 #       .\tests\run-stress.ps1 --ui
@@ -20,9 +20,7 @@ if (-not (Test-Path $csc)) {
 
 $sources = @(
     "$root\src\KeyFilter.cs"
-    "$root\src\LockPolicy.cs"
     "$root\src\ProbeWatchdog.cs"
-    "$root\src\RawDeviceManager.cs"
     "$root\src\AluPanelRenderer.cs"
     "$root\tests\StressSoakTests.cs"
 )

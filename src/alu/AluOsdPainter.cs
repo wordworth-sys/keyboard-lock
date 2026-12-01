@@ -4,12 +4,11 @@ using System.Drawing.Drawing2D;
 
 namespace KeyboardLock.Alu
 {
-    /// <summary>顶部胶囊的数据模型：锁定态、钩子可用性、生效范围与悬停/呼吸相位。</summary>
+    /// <summary>顶部胶囊的数据模型：锁定态、钩子可用性与悬停/呼吸相位。</summary>
     internal sealed class AluOsdModel
     {
         public bool Locked;
         public bool HookAvailable = true;
-        public string ScopeLabel = "全部键盘";
         public bool HoverButton;
         public float LedBreath;
 
@@ -243,12 +242,12 @@ namespace KeyboardLock.Alu
             return model.Locked ? "已锁定" : "未锁定";
         }
 
-        /// <summary>状态小药丸文字：未锁定统一为 5 字，与四字范围标签节奏一致。</summary>
+        /// <summary>状态小药丸文字：锁定与放行统一为 5 字，保证药丸宽度与视觉留白完全对称。</summary>
         internal static string TagText(AluOsdModel model)
         {
             if (!model.HookAvailable)
                 return "检查安全软件";
-            return model.Locked ? model.ScopeLabel : "键盘已放行";
+            return model.Locked ? "按键已屏蔽" : "键盘已放行";
         }
 
         internal static Color TagColor(AluOsdModel model)
@@ -400,14 +399,7 @@ namespace KeyboardLock.Alu
             if (!model.HookAvailable)
                 return "钩子异常";
 
-            if (!model.Locked)
-                return "未锁定";
-
-            if (model.ScopeLabel == "仅锁内置")
-                return "已锁内置";
-            if (model.ScopeLabel == "仅锁外接")
-                return "已锁外接";
-            return "已锁全部";
+            return model.Locked ? "键盘已锁定" : "未锁定";
         }
     }
 }

@@ -3,26 +3,16 @@ using System.Runtime.InteropServices;
 using System.Text;
 using System.Threading;
 
-/// <summary>当前实际激活的输入后端。</summary>
-internal enum InputBackendKind
-{
-    None = 0,
-    LowLevelHook = 1,
-    Interception = 2
-}
-
 /// <summary>
-/// 全局键盘保护协调器：优先使用 Interception 内核过滤驱动做真实设备分流；
-/// 驱动或 DLL 不可用时无缝退回 <c>WH_KEYBOARD_LL</c> 免驱动模式（只锁全部键盘）。
+/// 全局键盘保护协调器：使用 <c>WH_KEYBOARD_LL</c> 低层键盘钩子锁定全部键盘输入。
 ///
 /// 低级钩子为什么必须放在专用线程：系统要求钩子回调在 LowLevelHooksTimeout（约 1 秒）内返回，
 /// 超时多次后 Win7+ 会静默摘除钩子且不通知程序——界面会继续显示"已锁定"，键盘却已恢复。
 /// UI 线程一旦卡顿（弹窗、界面重绘、GC），还会拖慢全系统的每一次按键。
 ///
-/// 闭环自检（仅免驱动后端）：锁定时每 15s、未锁定时每 60s 用 SendInput 发一对 VK_F24（带专属
+/// 闭环自检：锁定时每 15s、未锁定时每 60s 用 SendInput 发一对 VK_F24（带专属
 /// dwExtraInfo 魔数），钩子回调必须在 300ms 内看到并吞掉它。收不到回执且不在安全桌面时判定钩子
 /// 被摘除，抛 <see cref="ProbeFaulted"/> 通知主窗体重装；重装失败由主窗体清除锁定标志，杜绝"假锁"。
-/// Interception 后端由自己的内核阻塞循环负责，不受 LowLevelHooksTimeout 影响，因此不叠加探针。
 /// </summary>
 internal static class KeyboardHook
 {
@@ -170,26 +160,6 @@ internal static class KeyboardHook
     private static int probeFaultCount;
     private static int probeSentCount;
     private static int probeAckCount;
-    private static int scopeValue; // LockPolicy.LockScope，默认 0 = AllKeyboards
-    private static int activeBackend; // InputBackendKind
-
-    /// <summary>当前激活的输入后端（Interception 或免驱动低级钩子）。</summary>
-    public static InputBackendKind ActiveBackend
-    {
-        get { return (InputBackendKind)Volatile.Read(ref activeBackend); }
-    }
-
-    /// <summary>让 Interception 后端在下次按键时重新查询硬件 ID（设备拓扑刷新后调用）。</summary>
-    public static void InvalidateDeviceKinds()
-    {
-        InterceptionBackend.InvalidateDeviceKinds();
-    }
-
-    /// <summary>当前后端能否按物理设备分流；免驱动模式恒为 false，UI 必须据此显示真实范围。</summary>
-    public static bool IsPerDeviceRoutingAvailable
-    {
-        get { return ActiveBackend == InputBackendKind.Interception; }
-    }
 
     /// <summary>用户按下 Ctrl+Alt+U 切换了锁定状态。注意：在钩子线程上触发，订阅方需自行封送回 UI 线程。</summary>
     public static event Action HotkeyToggled;
@@ -204,12 +174,7 @@ internal static class KeyboardHook
 
     public static bool IsRunning
     {
-        get
-        {
-            if (Volatile.Read(ref activeBackend) == (int)InputBackendKind.Interception)
-                return InterceptionBackend.IsRunning;
-            return Volatile.Read(ref hookId) != IntPtr.Zero;
-        }
+        get { return Volatile.Read(ref hookId) != IntPtr.Zero; }
     }
 
     /// <summary>累计自愈重装次数（由主窗体在重装成功后登记）。</summary>
@@ -272,22 +237,10 @@ internal static class KeyboardHook
         RequestProbe();
     }
 
-    /// <summary>设置当前生效的锁定范围（由设备拓扑与用户模式算出）。</summary>
-    public static void SetScope(LockPolicy.LockScope scope)
-    {
-        Volatile.Write(ref scopeValue, (int)scope);
-    }
-
-    public static LockPolicy.LockScope CurrentScope
-    {
-        get { return (LockPolicy.LockScope)Volatile.Read(ref scopeValue); }
-    }
-
-    /// <summary>更新盲打口令，立即热更新到当前后端的状态机。</summary>
+    /// <summary>更新盲打口令，立即热更新到钩子状态机。</summary>
     public static void SetPassphrase(string passphrase)
     {
         filter.SetPassphrase(passphrase);
-        InterceptionBackend.SetPassphrase(passphrase);
     }
 
     /// <summary>原子地翻转锁定状态，返回翻转后的值。</summary>
@@ -318,26 +271,6 @@ internal static class KeyboardHook
             {
                 win32Error = 87; // ERROR_INVALID_PARAMETER
                 return false;
-            }
-
-            // 首选内核分流：驱动与 x64 interception.dll 都就绪时，不再叠加低级钩子与探针。
-            int interceptionError;
-            bool interceptionStarted;
-            try
-            {
-                interceptionStarted = InterceptionBackend.TryStart(out interceptionError);
-            }
-            catch (Exception)
-            {
-                // 动态加载层的任何意外都按「驱动不可用」处理，并清理可能已创建的部分资源。
-                InterceptionBackend.Stop();
-                interceptionStarted = false;
-            }
-
-            if (interceptionStarted)
-            {
-                Volatile.Write(ref activeBackend, (int)InputBackendKind.Interception);
-                return true;
             }
 
             if (thread != null)
@@ -480,22 +413,13 @@ internal static class KeyboardHook
             }
 
             win32Error = error;
-            Volatile.Write(ref activeBackend, ok
-                ? (int)InputBackendKind.LowLevelHook
-                : (int)InputBackendKind.None);
             return ok;
         }
     }
 
-    /// <summary>通知当前后端清空记录的按键按住状态（用于会话解锁、睡眠唤醒等场景），并立即做一次闭环自检。</summary>
+    /// <summary>通知钩子线程清空记录的按键按住状态（用于会话解锁、睡眠唤醒等场景），并立即做一次闭环自检。</summary>
     public static void ResetHeldState()
     {
-        if (ActiveBackend == InputBackendKind.Interception)
-        {
-            InterceptionBackend.ResetHeld();
-            return;
-        }
-
         uint tid = Volatile.Read(ref threadId);
         if (tid != 0 && IsRunning)
         {
@@ -505,8 +429,8 @@ internal static class KeyboardHook
     }
 
     /// <summary>
-    /// 保持当前锁定状态并重新安装输入后端（用于睡眠恢复或会话切换后确保保护有效）。
-    /// 残留的"按住"状态由新后端启动时自行清理，这里不跨线程碰 filter。
+    /// 保持当前锁定状态并重新安装键盘钩子（用于睡眠恢复或会话切换后确保保护有效）。
+    /// 残留的"按住"状态由新钩子线程启动时自行清理，这里不跨线程碰 filter。
     /// </summary>
     public static bool Reinstall(out int win32Error)
     {
@@ -524,13 +448,11 @@ internal static class KeyboardHook
                 win32Error = 1460; // ERROR_TIMEOUT
                 return false;
             }
-            InterceptionBackend.Stop();
-            Volatile.Write(ref activeBackend, (int)InputBackendKind.None);
             return Start(out win32Error);
         }
     }
 
-    /// <summary>解除锁定、停止当前后端并结束专用线程。</summary>
+    /// <summary>解除锁定、卸载钩子并结束专用线程。</summary>
     public static void Stop()
     {
         if (IsHookThread())
@@ -540,8 +462,6 @@ internal static class KeyboardHook
         {
             Interlocked.Exchange(ref lockedFlag, 0);
             StopThreadLocked();
-            InterceptionBackend.Stop();
-            Volatile.Write(ref activeBackend, (int)InputBackendKind.None);
         }
     }
 
@@ -723,12 +643,6 @@ internal static class KeyboardHook
         }
     }
 
-    /// <summary>由当前后端在热键命中后调用，把通知封送给主窗体。</summary>
-    internal static void NotifyHotkeyToggled()
-    {
-        RaiseHotkeyToggled();
-    }
-
     private static void RaiseHotkeyToggled()
     {
         Action handler = HotkeyToggled;
@@ -781,16 +695,7 @@ internal static class KeyboardHook
                 return (IntPtr)1;
             }
 
-            // 免驱动模式无法得知物理来源：统一按 Unknown + 上层强制的 AllKeyboards 处理，
-            // 只做「全部键盘」锁定，绝不猜测单块设备。
-            int action = filter.Process(
-                vk,
-                scanCode,
-                isUp,
-                time,
-                IsLocked,
-                LockPolicy.RawKeyboardKind.Unknown,
-                CurrentScope);
+            int action = filter.Process(vk, scanCode, isUp, time, IsLocked);
 
             if (action == KeyFilter.ToggleLock)
             {

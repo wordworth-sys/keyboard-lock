@@ -206,7 +206,7 @@ namespace KeyboardLock.Alu
         public static readonly float[] KeycapPositions = { 0f, 0.70f, 1f };
         public static readonly Color[] KeycapFaceStops = { KeycapFaceTop, KeycapFaceBottom };
 
-        // ---- 方案 B：同心圆电源拨盘 ----
+        // ---- 同心圆电源拨盘 ----
         public static readonly Color DialGrooveTop = Html("#20252C");
         public static readonly Color DialGrooveBottom = Html("#3A414B");
         public static readonly Color DialGrooveInnerShadow = Alpha("#000000", 0.85);
@@ -239,35 +239,6 @@ namespace KeyboardLock.Alu
         public static readonly Color DialLockedIcon = Html("#4B1416");
         public static readonly Color DialKeyhole = Html("#EF4444");
         public static readonly Color DialWarmEdge = Alpha("#FF8E7A", 0.38);
-
-        // ---- 方案 B：三段药丸范围拨钮 ----
-        public static readonly Color ScopeShellTop = Html("#8C95A2");
-        public static readonly Color ScopeShellBottom = Html("#C8CFD9");
-        public static readonly Color ScopeShellBorder = Html("#5B636F");
-        public static readonly Color ScopeShellLip = Alpha("#FFFFFF", 0.88);
-        public static readonly Color ScopeSelectedTop = Html("#AEB9C8");
-        public static readonly Color ScopeSelectedBottom = Html("#D6DEE8");
-        public static readonly Color ScopeSelectedInnerShadow = Alpha("#0F172A", 0.34);
-        public static readonly Color ScopeUnselectedTop = Html("#F6F8FB");
-        public static readonly Color ScopeUnselectedMid = Html("#E1E7EF");
-        public static readonly Color ScopeUnselectedBottom = Html("#CBD3DE");
-        public static readonly Color ScopeUnselectedBorder = Html("#6A727E");
-        public static readonly Color ScopeTextSelected = Html("#1D232B");
-        public static readonly Color ScopeTextUnselected = Html("#4B5563");
-        public static readonly Color ScopeDisabledTop = Html("#D2D7DE");
-        public static readonly Color ScopeDisabledMid = Html("#C6CCD4");
-        public static readonly Color ScopeDisabledBottom = Html("#B7BFC9");
-        public static readonly Color ScopeTextDisabled = Html("#8A93A0");
-        public static readonly Color ScopeDisabledShadow = Alpha("#FFFFFF", 0.40);
-        public static readonly Color ScopeDisabledGlyph = Alpha("#66707F", 0.92);
-        public static readonly Color ScopeDotGreen = Html("#10B981");
-        public static readonly Color ScopeDotRed = Html("#EF4444");
-        public static readonly Color ScopeHoverTint = Alpha("#FFFFFF", 0.30);
-        public static readonly Color ScopeHoverTintDisabled = Alpha("#FFFFFF", 0.06);
-
-        public static readonly Color[] ScopeSelectedStops = { ScopeSelectedTop, ScopeSelectedBottom };
-        public static readonly Color[] ScopeUnselectedStops = { ScopeUnselectedTop, ScopeUnselectedMid, ScopeUnselectedBottom };
-        public static readonly Color[] ScopeDisabledStops = { ScopeDisabledTop, ScopeDisabledMid, ScopeDisabledBottom };
 
         // ---- 顶部悬浮胶囊 OSD ----
         public static readonly Color OsdShellTop = Alpha("#F6F8FB", 0.94);

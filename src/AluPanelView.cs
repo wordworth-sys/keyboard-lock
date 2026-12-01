@@ -5,8 +5,7 @@ using System.Windows.Forms;
 namespace KeyboardLock.Alu
 {
     /// <summary>
-    /// 方案 B 交互层：中央电源圆盘点击锁/解，三段药丸直选锁定范围，标题栏拖动，
-    /// 右上角双键最小化 / 收进托盘。
+    /// 面板交互层：中央电源圆盘点击锁/解，标题栏拖动，右上角双键最小化 / 收进托盘。
     /// </summary>
     internal sealed class AluPanelView : Control
     {
@@ -18,18 +17,11 @@ namespace KeyboardLock.Alu
         private AluHitTarget hoverTarget = AluHitTarget.None;
         private AluPanelState state = AluPanelState.Unlocked;
         private float breathPhase;
-        private bool perDeviceSupported = true;
 
         public event EventHandler ToggleRequested;
         public event EventHandler MinimizeRequested;
         public event EventHandler CloseToTrayRequested;
         public event EventHandler DragRequested;
-
-        /// <summary>免驱动模式下点击「内置 / 外接」：请求主窗体给出驱动安装引导。</summary>
-        public event EventHandler PerDeviceGuideRequested;
-
-        /// <summary>三段药丸直选：请求切换为对应显式 LockMode。</summary>
-        public event Action<LockPolicy.LockMode> ScopeRequested;
 
         public AluPanelView()
         {
@@ -43,9 +35,7 @@ namespace KeyboardLock.Alu
             BackColor = AluPalette.ChassisMid;
 
             renderer.State = AluPanelState.Unlocked;
-            renderer.Scope = LockPolicy.LockScope.AllKeyboards;
             renderer.LockProgress = 0f;
-            renderer.HoverScopeSegment = -1;
 
             animator.Frame += OnAnimatorFrame;
 
@@ -79,37 +69,6 @@ namespace KeyboardLock.Alu
                 }
 
                 Invalidate(renderer.DialBounds);
-                Invalidate(renderer.ScopeBounds);
-            }
-        }
-
-        /// <summary>当前实际生效的锁定范围；由主窗体在拓扑/模式变化后推送。</summary>
-        public LockPolicy.LockScope Scope
-        {
-            get { return renderer.Scope; }
-            set
-            {
-                if (renderer.Scope == value)
-                    return;
-                renderer.Scope = value;
-                Invalidate(renderer.ScopeBounds);
-            }
-        }
-
-        /// <summary>
-        /// 当前后端是否支持按物理设备分流。false 时「内置 / 外接」显示为不可直选的磨砂灰态，
-        /// 点击只弹出驱动引导，绝不改变实际锁定范围。
-        /// </summary>
-        public bool PerDeviceSupported
-        {
-            get { return perDeviceSupported; }
-            set
-            {
-                if (perDeviceSupported == value)
-                    return;
-                perDeviceSupported = value;
-                renderer.PerDeviceSupported = value;
-                Invalidate(renderer.ScopeBounds);
             }
         }
 
@@ -121,34 +80,13 @@ namespace KeyboardLock.Alu
         protected override void OnMouseMove(MouseEventArgs e)
         {
             base.OnMouseMove(e);
-
-            AluHitTarget target = renderer.HitTest(e.Location);
-            SetHover(target);
-
-            int segment = -1;
-            if (target == AluHitTarget.ScopeBuiltIn)
-                segment = 0;
-            else if (target == AluHitTarget.ScopeAll)
-                segment = 1;
-            else if (target == AluHitTarget.ScopeExternal)
-                segment = 2;
-
-            if (segment != renderer.HoverScopeSegment)
-            {
-                renderer.HoverScopeSegment = segment;
-                Invalidate(renderer.ScopeBounds);
-            }
+            SetHover(renderer.HitTest(e.Location));
         }
 
         protected override void OnMouseLeave(EventArgs e)
         {
             base.OnMouseLeave(e);
             SetHover(AluHitTarget.None);
-            if (renderer.HoverScopeSegment != -1)
-            {
-                renderer.HoverScopeSegment = -1;
-                Invalidate(renderer.ScopeBounds);
-            }
         }
 
         private void SetHover(AluHitTarget target)
@@ -217,15 +155,6 @@ namespace KeyboardLock.Alu
                 case AluHitTarget.Dial:
                     Raise(ToggleRequested);
                     break;
-                case AluHitTarget.ScopeBuiltIn:
-                    RaiseScopeOrGuide(LockPolicy.LockMode.BuiltInOnly);
-                    break;
-                case AluHitTarget.ScopeAll:
-                    RaiseScope(LockPolicy.LockMode.AllKeyboards);
-                    break;
-                case AluHitTarget.ScopeExternal:
-                    RaiseScopeOrGuide(LockPolicy.LockMode.ExternalOnly);
-                    break;
             }
         }
 
@@ -283,7 +212,6 @@ namespace KeyboardLock.Alu
 
             renderer.LedBreath = (float)(0.5 - 0.5 * Math.Cos(breathPhase * Math.PI * 2.0));
             Invalidate(renderer.DialBounds);
-            Invalidate(renderer.ScopeBounds);
         }
 
         private void UpdateBreathTimer()
@@ -322,9 +250,6 @@ namespace KeyboardLock.Alu
                 case AluHitTarget.Dial:
                 case AluHitTarget.Minimize:
                 case AluHitTarget.CloseToTray:
-                case AluHitTarget.ScopeBuiltIn:
-                case AluHitTarget.ScopeAll:
-                case AluHitTarget.ScopeExternal:
                     Cursor = Cursors.Hand;
                     break;
                 default:
@@ -351,33 +276,6 @@ namespace KeyboardLock.Alu
         {
             if (handler != null)
                 handler(this, EventArgs.Empty);
-        }
-
-        private static AluHitTarget ToHitTarget(LockPolicy.LockMode mode)
-        {
-            if (mode == LockPolicy.LockMode.BuiltInOnly)
-                return AluHitTarget.ScopeBuiltIn;
-            if (mode == LockPolicy.LockMode.ExternalOnly)
-                return AluHitTarget.ScopeExternal;
-            return AluHitTarget.ScopeAll;
-        }
-
-        private void RaiseScope(LockPolicy.LockMode mode)
-        {
-            Action<LockPolicy.LockMode> handler = ScopeRequested;
-            if (handler != null)
-                handler(mode);
-        }
-
-        private void RaiseScopeOrGuide(LockPolicy.LockMode mode)
-        {
-            if (AluScopePolicy.ShouldRequestGuide(perDeviceSupported, ToHitTarget(mode)))
-            {
-                Raise(PerDeviceGuideRequested);
-                return;
-            }
-
-            RaiseScope(mode);
         }
     }
 }

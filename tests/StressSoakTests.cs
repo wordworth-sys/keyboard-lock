@@ -92,7 +92,7 @@ internal static class StressSoakTests
     // ---------------------------------------------------------------------
     private static void RunChaosKeyStorm()
     {
-        Console.WriteLine("[chaos] 1,000,000 key events (dual-device, wrap, UAC drops, passphrase, F24)");
+        Console.WriteLine("[chaos] 1,000,000 key events (wrap, UAC drops, hotkey, passphrase, F24)");
 
         KeyFilter filter = new KeyFilter();
         bool locked = true;
@@ -118,8 +118,6 @@ internal static class StressSoakTests
         {
             random = unchecked(random * 1664525u + 1013904223u);
 
-            int kind = (int)(random % 4u);
-            LockPolicy.LockScope scope = (LockPolicy.LockScope)((random >> 3) % 3u);
             int vk = pool[(int)((random >> 8) % (uint)pool.Length)];
             bool isUp = ((random >> 16) & 1u) != 0;
 
@@ -127,23 +125,21 @@ internal static class StressSoakTests
             if (events % 100000 == 99990)
                 time = uint.MaxValue - 30u; // 周期性跨越 49.7 天回绕
 
-            int action = filter.Process(vk, 0, isUp, time, locked,
-                (LockPolicy.RawKeyboardKind)kind, scope);
+            int action = filter.Process(vk, 0, isUp, time, locked);
 
             if (action == KeyFilter.ToggleLock)
             {
                 locked = !locked;
                 toggleCount++;
             }
-            else if (action == KeyFilter.Pass && !isUp && locked
-                && LockPolicy.ShouldBlock((LockPolicy.RawKeyboardKind)kind, scope))
+            else if (action == KeyFilter.Pass && !isUp && locked)
             {
                 leaks++;
             }
 
             events++;
 
-            // 周期性强制 Ctrl+Alt+U（两块键盘交叉：Ctrl/Alt 外接、U 内置）。
+            // 周期性强制 Ctrl+Alt+U。
             if (events % 5000 == 0)
             {
                 locked = ForceHotkey(filter, locked, ref time, ref toggleCount);
@@ -160,10 +156,8 @@ internal static class StressSoakTests
             // 周期性穿插 VK_F24 心跳探针。
             if (events % 20000 == 0)
             {
-                filter.Process(0x87, 0, false, unchecked(time += 5), locked,
-                    LockPolicy.RawKeyboardKind.BuiltIn, LockPolicy.LockScope.AllKeyboards);
-                filter.Process(0x87, 0, true, unchecked(time += 5), locked,
-                    LockPolicy.RawKeyboardKind.BuiltIn, LockPolicy.LockScope.AllKeyboards);
+                filter.Process(0x87, 0, false, unchecked(time += 5), locked);
+                filter.Process(0x87, 0, true, unchecked(time += 5), locked);
                 events += 2;
             }
         }
@@ -171,15 +165,11 @@ internal static class StressSoakTests
         watch.Stop();
         long heapAfter = GC.GetTotalMemory(false);
 
-        // 收尾：对 4 条设备通道的所有虚拟键各发一次 KEYUP，清空所有在途配对记录。
-        for (int lane = 0; lane < 4; lane++)
+        // 收尾：对所有虚拟键各发一次 KEYUP，清空所有在途配对记录。
+        for (int vk = 0; vk < 256; vk++)
         {
-            LockPolicy.RawKeyboardKind kind = (LockPolicy.RawKeyboardKind)lane;
-            for (int vk = 0; vk < 256; vk++)
-            {
-                time = unchecked(time + 5u);
-                filter.Process(vk, 0, true, time, locked, kind, LockPolicy.LockScope.AllKeyboards);
-            }
+            time = unchecked(time + 5u);
+            filter.Process(vk, 0, true, time, locked);
         }
 
         double nsPerEvent = watch.Elapsed.TotalMilliseconds * 1000000.0 / ChaosEvents;
@@ -190,7 +180,7 @@ internal static class StressSoakTests
         Console.WriteLine("  residual held/passed/swallowed=" + filter.HeldCount + "/"
             + filter.PassedCount + "/" + filter.SwallowedCount);
 
-        Check(leaks == 0, "locked target channel leaked " + leaks + " KEYDOWN(s)");
+        Check(leaks == 0, "locked KEYDOWN leaked " + leaks + " time(s)");
         Check(filter.HeldCount == 0, "held bits must be 0 after releasing all keys");
         Check(filter.PassedCount == 0, "passed bits must be 0 after releasing all keys");
         Check(filter.SwallowedCount == 0, "swallowed bits must be 0 after releasing all keys");
@@ -202,22 +192,19 @@ internal static class StressSoakTests
     private static bool ForceHotkey(KeyFilter filter, bool locked, ref uint time, ref int toggleCount)
     {
         filter.ResetHeld();
-        LockPolicy.RawKeyboardKind external = LockPolicy.RawKeyboardKind.External;
-        LockPolicy.RawKeyboardKind builtIn = LockPolicy.RawKeyboardKind.BuiltIn;
-        LockPolicy.LockScope scope = LockPolicy.LockScope.BuiltInOnly;
 
         time = unchecked(time + 10u);
-        filter.Process(0xA2, 0, false, time, locked, external, scope); // LCtrl @ external
+        filter.Process(0xA2, 0, false, time, locked); // LCtrl
         time = unchecked(time + 10u);
-        filter.Process(0xA4, 0, false, time, locked, external, scope); // LAlt @ external
+        filter.Process(0xA4, 0, false, time, locked); // LAlt
         time = unchecked(time + 10u);
-        int action = filter.Process(0x55, 0, false, time, locked, builtIn, scope); // U @ built-in
+        int action = filter.Process(0x55, 0, false, time, locked); // U
         time = unchecked(time + 10u);
-        filter.Process(0x55, 0, true, time, locked, builtIn, scope);
+        filter.Process(0x55, 0, true, time, locked);
         time = unchecked(time + 10u);
-        filter.Process(0xA4, 0, true, time, locked, external, scope);
+        filter.Process(0xA4, 0, true, time, locked);
         time = unchecked(time + 10u);
-        filter.Process(0xA2, 0, true, time, locked, external, scope);
+        filter.Process(0xA2, 0, true, time, locked);
 
         if (action == KeyFilter.ToggleLock)
         {
@@ -238,11 +225,9 @@ internal static class StressSoakTests
         for (int i = 0; i < keys.Length; i++)
         {
             time = unchecked(time + 20u);
-            int action = filter.Process(keys[i], 0, false, time, true,
-                LockPolicy.RawKeyboardKind.BuiltIn, LockPolicy.LockScope.AllKeyboards);
+            int action = filter.Process(keys[i], 0, false, time, true);
             time = unchecked(time + 20u);
-            filter.Process(keys[i], 0, true, time, true,
-                LockPolicy.RawKeyboardKind.BuiltIn, LockPolicy.LockScope.AllKeyboards);
+            filter.Process(keys[i], 0, true, time, true);
 
             if (action == KeyFilter.ToggleLock && i == keys.Length - 1)
             {
@@ -265,7 +250,7 @@ internal static class StressSoakTests
         AluOsdFonts fonts;
         CreateLayeredHost(out host, out hwnd, out fonts);
 
-        Size panelSize = new Size(288, 308);
+        Size panelSize = new Size(288, 264);
         AluPanelRenderer renderer = new AluPanelRenderer();
         Bitmap bitmap = new Bitmap(800, 528, PixelFormat.Format32bppPArgb);
         Graphics graphics = Graphics.FromImage(bitmap);
@@ -274,7 +259,6 @@ internal static class StressSoakTests
         AluOsdModel osdModel = new AluOsdModel();
         osdModel.Locked = true;
         osdModel.HookAvailable = true;
-        osdModel.ScopeLabel = "仅锁内置";
 
         try
         {
@@ -294,7 +278,6 @@ internal static class StressSoakTests
             for (int i = 0; i < UiFrames; i++)
             {
                 renderer.State = (i % 1000) < 500 ? AluPanelState.Locked : AluPanelState.Unlocked;
-                renderer.Scope = (i % 2) == 0 ? LockPolicy.LockScope.BuiltInOnly : LockPolicy.LockScope.AllKeyboards;
                 renderer.LockProgress = (i % 120) / 119f;
                 renderer.DialHover = (i % 40) / 39f;
                 renderer.DialPress = (i % 15) / 14f;
@@ -306,7 +289,7 @@ internal static class StressSoakTests
                 samples[i] = frameWatch.Elapsed.TotalMilliseconds;
             }
 
-            Size[] sizes = { new Size(288, 308), new Size(360, 385), new Size(432, 462), new Size(576, 616) };
+            Size[] sizes = { new Size(288, 264), new Size(360, 330), new Size(432, 396), new Size(576, 528) };
             for (int i = 0; i < UiHideShowCycles; i++)
             {
                 Size size = sizes[i % sizes.Length];
@@ -353,7 +336,7 @@ internal static class StressSoakTests
         AluOsdFonts fonts;
         CreateLayeredHost(out host, out hwnd, out fonts);
 
-        Size panelSize = new Size(288, 308);
+        Size panelSize = new Size(288, 264);
         AluPanelRenderer renderer = new AluPanelRenderer();
         Bitmap bitmap = new Bitmap(panelSize.Width, panelSize.Height, PixelFormat.Format32bppPArgb);
         Graphics graphics = Graphics.FromImage(bitmap);
@@ -361,7 +344,6 @@ internal static class StressSoakTests
         AluOsdModel osdModel = new AluOsdModel();
         osdModel.Locked = true;
         osdModel.HookAvailable = true;
-        osdModel.ScopeLabel = "仅锁内置";
         Size osdSize = AluOsdPainter.BitmapSize(false, 1f);
 
         double[] frameSamples = new double[SoakFramesPerDay * 7];
@@ -382,13 +364,12 @@ internal static class StressSoakTests
         {
             Check(surface.EnsureSize(osdSize.Width, osdSize.Height), "soak OSD surface EnsureSize failed");
 
-            // 预热：让 JIT、GDI+ 字体/画刷缓存、设备枚举与静态缓存先分配完毕。
+            // 预热：让 JIT、GDI+ 字体/画刷缓存与静态缓存先分配完毕。
             renderer.State = AluPanelState.Locked;
             renderer.Draw(graphics, panelSize, new Rectangle(Point.Empty, panelSize));
             surface.Clear();
             AluOsdPainter.Draw(surface.Graphics, false, osdModel, 1f, fonts);
             surface.Update(hwnd, 0, 0, 220);
-            RawDeviceManager.Refresh();
             baseline = Sample("Baseline");
 
             Stopwatch total = Stopwatch.StartNew();
@@ -418,7 +399,7 @@ internal static class StressSoakTests
                     }
                 }
 
-                // 1,400 次锁/解切换（跨设备热键）+ 对应面板 UI 状态切换
+                // 1,400 次锁/解切换 + 对应面板 UI 状态切换
                 for (int i = 0; i < SoakLockCyclesPerDay; i++)
                 {
                     locked = ForceHotkey(lockFilter, locked, ref time, ref lockToggles);
@@ -444,11 +425,10 @@ internal static class StressSoakTests
                     surface.Update(hwnd, i & 7, i & 3, 220);
                 }
 
-                // 210 次睡眠唤醒 / 锁屏清理 / 热插拔设备刷新
+                // 210 次睡眠唤醒 / 锁屏清理
                 for (int i = 0; i < SoakSleepHotplugPerDay; i++)
                 {
                     lockFilter.ResetHeld();
-                    RawDeviceManager.Refresh();
                 }
 
                 // 210 次托盘隐身释放静态缓存 + 首帧重建
@@ -468,7 +448,6 @@ internal static class StressSoakTests
                 {
                     if ((i & 511) == 0)
                         renderer.State = (i & 512) == 0 ? AluPanelState.Locked : AluPanelState.Unlocked;
-                    renderer.Scope = (i & 1) == 0 ? LockPolicy.LockScope.BuiltInOnly : LockPolicy.LockScope.AllKeyboards;
                     renderer.LockProgress = (i % 120) / 119f;
                     renderer.DialHover = (i % 40) / 39f;
                     renderer.DialPress = (i % 15) / 14f;

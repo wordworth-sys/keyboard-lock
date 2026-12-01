@@ -9,7 +9,7 @@ using KeyboardLock.Alu;
 /// 屏幕顶部悬浮胶囊：分层窗口 + 逐像素 Alpha，永不抢焦点（WS_EX_NOACTIVATE + MA_NOACTIVATE）。
 ///
 /// 两种模式：
-///   · AutoHide：加锁/解锁/切换范围时从当前鼠标所在屏幕顶部滑出，2.2s 后收回；
+///   · AutoHide：加锁/解锁时从当前鼠标所在屏幕顶部滑出，2.2s 后收回；
 ///     锁定时鼠标移到屏幕顶部居中热区可再次唤出，悬停时暂停倒计时。
 ///   · PinnedWhileLocked：锁定期间常驻迷你胶囊，宝石红 LED 以 2.4s 周期低频呼吸。
 ///
@@ -108,11 +108,10 @@ internal sealed class AluOsdForm : Form
     /// 根据当前锁定状态刷新胶囊：锁定+常驻模式显示迷你胶囊；其余情况显示 2.2s 展开提示。
     /// 必须在 UI 线程调用。
     /// </summary>
-    public void RefreshStatus(bool locked, bool available, string scopeLabel)
+    public void RefreshStatus(bool locked, bool available)
     {
         model.Locked = locked;
         model.HookAvailable = available;
-        model.ScopeLabel = string.IsNullOrEmpty(scopeLabel) ? "全部键盘" : scopeLabel;
 
         bool pinned = AppSettings.OsdMode == LockPolicy.OsdMode.PinnedWhileLocked;
         if (pinned && locked && available)

@@ -103,7 +103,7 @@ internal static class ResourceLeakTests
 
     private static void PanelCycle()
     {
-        Size size = new Size(288, 308);
+        Size size = new Size(288, 264);
         using (AluPanelRenderer renderer = new AluPanelRenderer())
         using (Bitmap bitmap = new Bitmap(size.Width, size.Height, PixelFormat.Format32bppPArgb))
         using (Graphics graphics = Graphics.FromImage(bitmap))
@@ -131,7 +131,6 @@ internal static class ResourceLeakTests
             AluOsdModel model = new AluOsdModel();
             model.Locked = true;
             model.HookAvailable = true;
-            model.ScopeLabel = "仅锁内置";
 
             surface.Clear();
             AluOsdPainter.Draw(surface.Graphics, false, model, 1f, fonts);

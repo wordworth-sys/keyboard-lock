@@ -4,7 +4,7 @@ using System.Drawing;
 namespace KeyboardLock.Alu
 {
     /// <summary>
-    /// 方案 B 底部：Ctrl + Alt + U 三颗 MacBook 孤岛键帽整体水平居中，无右侧多余文字。
+    /// 面板底部：Ctrl + Alt + U 三颗 MacBook 孤岛键帽整体水平居中。
     /// </summary>
     internal static class AluFooterPainter
     {

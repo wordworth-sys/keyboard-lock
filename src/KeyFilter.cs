@@ -9,11 +9,7 @@ using System;
 ///     （否则滚轮会变成 Ctrl+滚轮，点击变成 Ctrl+点击）；
 ///   · KEYDOWN 被吞掉的键，它的自动重复和 KEYUP 也一律吞掉：解锁时按住 Ctrl+Alt+U 不放，
 ///     不会漏出 "uuu"，也不会漏出孤立的 Alt 抬起去激活前台程序的菜单栏；
-///   · 从未见过 KEYDOWN 的键（钩子装上前就按着），未锁定时放行它的 KEYUP：否则系统会一直认为它按着。
-///
-/// 双层输入分流：每个事件都带设备类别与当前生效范围，只有落到「被锁目标设备」上的按键才会被吞。
-/// Ctrl+Alt+U 在任意物理键盘上都能触发，避免锁了外接却把自己的快捷键也屏蔽掉；
-/// 盲打口令只在被锁定的目标键盘上生效（放行键盘上的字符绝不吞、也不参与口令匹配）。
+///   · 从未见过 KEYDOWN 的键（钩子装上前就按着），修饰键的抬起一律放行，避免系统修饰键卡死。
 /// </summary>
 internal sealed class KeyFilter
 {
@@ -82,13 +78,10 @@ internal sealed class KeyFilter
         }
     }
 
-    // 4 条设备通道 × 256 个虚拟键位。内置/外接/虚拟/未知各占一条通道：
-    // 两块键盘同时按同一个键时，各自的 DOWN/UP 必须独立配对，不能把第二块键盘当成自动重复。
-    private const int DeviceLanes = 4;
-    private const int BitsPerLane = 256;
-    private const int BitWords = DeviceLanes * BitsPerLane / 32;
+    // 单通道 256 个虚拟键位。
+    private const int BitWords = 256 / 32;
 
-    private readonly uint[] held = new uint[BitWords];      // 物理上按着的键（按设备通道），只用于判断组合键
+    private readonly uint[] held = new uint[BitWords];      // 物理上按着的键，只用于判断组合键
     private readonly uint[] passed = new uint[BitWords];    // KEYDOWN 已放行给系统、尚未放行 KEYUP 的键
     private readonly uint[] swallowed = new uint[BitWords]; // KEYDOWN 被吞掉、其 KEYUP 也必须吞掉的键
     private uint lastEventTime;
@@ -151,19 +144,10 @@ internal sealed class KeyFilter
         get { return CountBits(swallowed); }
     }
 
-    /// <summary>处理一次按键事件（单层/未知设备，等价于全部键盘都受锁）。</summary>
-    public int Process(int vk, int scanCode, bool isUp, uint time, bool locked)
-    {
-        return Process(vk, scanCode, isUp, time, locked,
-            LockPolicy.RawKeyboardKind.Unknown, LockPolicy.LockScope.AllKeyboards);
-    }
-
     /// <summary>
     /// 处理一次按键事件。time 取 KBDLLHOOKSTRUCT.time（毫秒，允许回绕）。
-    /// kind 为事件来源键盘类别（同时决定独立配对通道），scope 为当前实际生效的锁定范围。
     /// </summary>
-    public int Process(int vk, int scanCode, bool isUp, uint time, bool locked,
-        LockPolicy.RawKeyboardKind kind, LockPolicy.LockScope scope)
+    public int Process(int vk, int scanCode, bool isUp, uint time, bool locked)
     {
         if (hasEvent && unchecked(time - lastEventTime) > StaleHoldResetMs)
             Array.Clear(held, 0, held.Length);
@@ -184,79 +168,46 @@ internal sealed class KeyFilter
         int slot = (vk == VK_LCONTROL && (scanCode & AltGrFakeCtrlScanFlag) != 0)
             ? SlotAltGrFakeCtrl
             : (vk & 0xFF);
-        int lane = ((int)kind) & (DeviceLanes - 1);
-        int bit = LaneBit(lane, slot);
-
-        bool blockNow = locked && LockPolicy.ShouldBlock(kind, scope);
 
         if (isUp)
         {
-            Clear(held, bit);
+            Clear(held, slot);
 
-            if (Get(passed, bit))
+            if (Get(passed, slot))
             {
-                Clear(passed, bit);
-                Clear(swallowed, bit);
+                Clear(passed, slot);
+                Clear(swallowed, slot);
                 return Pass;
             }
 
-            if (Get(swallowed, bit))
+            if (Get(swallowed, slot))
             {
-                Clear(swallowed, bit);
+                Clear(swallowed, slot);
                 return Block;
-            }
-
-            // 设备归类可能在 DOWN/UP 之间抖动（Raw Input 未命中）：跨通道找回真正欠下的配对记录。
-            for (int other = 0; other < DeviceLanes; other++)
-            {
-                if (other == lane)
-                    continue;
-                int otherBit = LaneBit(other, slot);
-                if (Get(passed, otherBit))
-                {
-                    Clear(passed, otherBit);
-                    Clear(swallowed, otherBit);
-                    Clear(held, otherBit);
-                    return Pass;
-                }
-            }
-
-            for (int other = 0; other < DeviceLanes; other++)
-            {
-                if (other == lane)
-                    continue;
-                int otherBit = LaneBit(other, slot);
-                if (Get(swallowed, otherBit))
-                {
-                    Clear(swallowed, otherBit);
-                    Clear(held, otherBit);
-                    return Block;
-                }
             }
 
             // 从未见过这个键的 KEYDOWN（钩子装上前就按着，或在 UAC / 管理员窗口内按下后切回普通窗口松开）：
             // 修饰键的抬起一律放行，防止系统修饰键状态卡死导致鼠标变成 Shift+点击 / Ctrl+滚轮；
             // 普通键仅在未锁定时放行，锁定时照常吞掉，避免孤立的 Enter / Space 抬起触发前台控件动作。
-            return (!blockNow || IsModifierSlot(slot)) ? Pass : Block;
+            return (!locked || IsModifierSlot(slot)) ? Pass : Block;
         }
 
-        if (Get(held, bit))
-            return (!blockNow && Get(passed, bit)) ? Pass : Block;
+        if (Get(held, slot))
+            return (!locked && Get(passed, slot)) ? Pass : Block;
 
-        Set(held, bit);
+        Set(held, slot);
 
-        // 快捷键在任何物理键盘上优先判定：即使这块键盘正被锁定、甚至正打到一半口令，
-        // Ctrl+Alt+U 也必须可靠生效，否则用户可能把自己彻底锁在外面。
+        // 快捷键优先判定：即使处于锁定状态或正打到一半口令，Ctrl+Alt+U 也必须可靠生效。
         if (vk == VK_U && IsCtrlHeld() && IsAltHeld())
         {
-            Swallow(bit);
+            Swallow(slot);
             ResetPassphraseProgress();
             return ToggleLock;
         }
 
-        if (blockNow)
+        if (locked)
         {
-            Swallow(bit);
+            Swallow(slot);
 
             // 自检探针与其它非口令字符不参与 KMP，避免 F24 心跳打断已输入的口令前缀。
             int passKey = PassphraseKey(vk);
@@ -273,14 +224,9 @@ internal sealed class KeyFilter
             return Block;
         }
 
-        Clear(swallowed, bit);
-        Set(passed, bit);
+        Clear(swallowed, slot);
+        Set(passed, slot);
         return Pass;
-    }
-
-    private static int LaneBit(int lane, int slot)
-    {
-        return lane * BitsPerLane + (slot & 0xFF);
     }
 
     /// <summary>
@@ -384,26 +330,16 @@ internal sealed class KeyFilter
 
     private bool IsCtrlHeld()
     {
-        for (int lane = 0; lane < DeviceLanes; lane++)
-        {
-            if (Get(held, LaneBit(lane, VK_LCONTROL))
-                || Get(held, LaneBit(lane, VK_RCONTROL))
-                || Get(held, LaneBit(lane, VK_CONTROL)))
-                return true;
-        }
-        return false;
+        return Get(held, VK_LCONTROL)
+            || Get(held, VK_RCONTROL)
+            || Get(held, VK_CONTROL);
     }
 
     private bool IsAltHeld()
     {
-        for (int lane = 0; lane < DeviceLanes; lane++)
-        {
-            if (Get(held, LaneBit(lane, VK_LMENU))
-                || Get(held, LaneBit(lane, VK_RMENU))
-                || Get(held, LaneBit(lane, VK_MENU)))
-                return true;
-        }
-        return false;
+        return Get(held, VK_LMENU)
+            || Get(held, VK_RMENU)
+            || Get(held, VK_MENU);
     }
 
     private static bool IsModifierSlot(int slot)

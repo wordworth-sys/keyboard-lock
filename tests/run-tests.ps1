@@ -14,7 +14,7 @@ if (-not (Test-Path $csc)) {
 
 $filterOut = Join-Path $env:TEMP 'KeyboardLock.KeyFilterTests.exe'
 & $csc /nologo /target:exe /platform:x64 /codepage:65001 /warn:4 /warnaserror+ "/out:$filterOut" `
-    "$root\src\KeyFilter.cs" "$root\src\LockPolicy.cs" "$root\tests\KeyFilterTests.cs"
+    "$root\src\KeyFilter.cs" "$root\tests\KeyFilterTests.cs"
 if ($LASTEXITCODE -ne 0) { throw "csc (KeyFilterTests) failed with exit code $LASTEXITCODE" }
 
 $settingsOut = Join-Path $env:TEMP 'KeyboardLock.AppSettingsTests.exe'
@@ -24,18 +24,11 @@ if ($LASTEXITCODE -ne 0) { throw "csc (AppSettingsTests) failed with exit code $
 
 $heartbeatOut = Join-Path $env:TEMP 'KeyboardLock.ProbeWatchdogTests.exe'
 & $csc /nologo /target:exe /platform:x64 /codepage:65001 /warn:4 /warnaserror+ "/out:$heartbeatOut" `
-    "$root\src\ProbeWatchdog.cs" "$root\src\KeyboardHook.cs" "$root\src\InterceptionBackend.cs" `
-    "$root\src\KeyFilter.cs" "$root\src\LockPolicy.cs" "$root\src\RawDeviceManager.cs" `
-    "$root\tests\ProbeWatchdogTests.cs"
+    "$root\src\ProbeWatchdog.cs" "$root\src\KeyboardHook.cs" `
+    "$root\src\KeyFilter.cs" "$root\tests\ProbeWatchdogTests.cs"
 if ($LASTEXITCODE -ne 0) { throw "csc (ProbeWatchdogTests) failed with exit code $LASTEXITCODE" }
 
-$deviceOut = Join-Path $env:TEMP 'KeyboardLock.RawDeviceManagerTests.exe'
-& $csc /nologo /target:exe /platform:x64 /codepage:65001 /warn:4 /warnaserror+ "/out:$deviceOut" `
-    "$root\src\RawDeviceManager.cs" "$root\src\LockPolicy.cs" "$root\tests\RawDeviceManagerTests.cs"
-if ($LASTEXITCODE -ne 0) { throw "csc (RawDeviceManagerTests) failed with exit code $LASTEXITCODE" }
-
 $aluSources = @(
-    "$root\src\LockPolicy.cs"
     "$root\src\AluPanelRenderer.cs"
     "$root\tests\AluRenderTests.cs"
 )
@@ -44,13 +37,11 @@ $aluSources += @(Get-ChildItem -Path (Join-Path $root 'src\alu') -Filter '*.cs' 
 
 $hookOut = Join-Path $env:TEMP 'KeyboardLock.HookIntegrationTests.exe'
 & $csc /nologo /target:exe /platform:x64 /codepage:65001 /warn:4 /warnaserror+ "/out:$hookOut" `
-    "$root\src\KeyboardHook.cs" "$root\src\InterceptionBackend.cs" "$root\src\KeyFilter.cs" `
-    "$root\src\ProbeWatchdog.cs" "$root\src\LockPolicy.cs" "$root\src\RawDeviceManager.cs" `
-    "$root\tests\HookIntegrationTests.cs"
+    "$root\src\KeyboardHook.cs" "$root\src\KeyFilter.cs" `
+    "$root\src\ProbeWatchdog.cs" "$root\tests\HookIntegrationTests.cs"
 if ($LASTEXITCODE -ne 0) { throw "csc (HookIntegrationTests) failed with exit code $LASTEXITCODE" }
 
 $perfSources = @(
-    "$root\src\LockPolicy.cs"
     "$root\src\AluPanelRenderer.cs"
     "$root\tests\PerfBenchTests.cs"
 )
@@ -58,7 +49,6 @@ $perfSources += @(Get-ChildItem -Path (Join-Path $root 'src\alu') -Filter '*.cs'
     Sort-Object Name | ForEach-Object { $_.FullName })
 
 $leakSources = @(
-    "$root\src\LockPolicy.cs"
     "$root\src\AluPanelRenderer.cs"
     "$root\tests\ResourceLeakTests.cs"
 )
@@ -83,14 +73,6 @@ $renderOut = Join-Path $env:TEMP 'KeyboardLock.AluRenderTests.exe'
     $aluSources
 if ($LASTEXITCODE -ne 0) { throw "csc (AluRenderTests) failed with exit code $LASTEXITCODE" }
 
-# 双后端纯逻辑测试：不需要 GDI+，只引用状态机、设备分类与 Interception 动态加载层。
-$interceptionOut = Join-Path $env:TEMP 'KeyboardLock.InterceptionTests.exe'
-& $csc /nologo /target:exe /platform:x64 /codepage:65001 /warn:4 /warnaserror+ "/out:$interceptionOut" `
-    "$root\src\InterceptionBackend.cs" "$root\src\KeyboardHook.cs" "$root\src\KeyFilter.cs" `
-    "$root\src\ProbeWatchdog.cs" "$root\src\LockPolicy.cs" "$root\src\RawDeviceManager.cs" `
-    "$root\src\alu\AluPanelState.cs" "$root\tests\InterceptionTests.cs"
-if ($LASTEXITCODE -ne 0) { throw "csc (InterceptionTests) failed with exit code $LASTEXITCODE" }
-
 if ($ExportPng -ne '') {
     & $renderOut --export-png $ExportPng
     $code = $LASTEXITCODE
@@ -99,50 +81,40 @@ if ($ExportPng -ne '') {
 }
 
 try {
-    Write-Host "[1/9] KeyFilter state-machine tests"
+    Write-Host "[1/7] KeyFilter state-machine tests"
     & $filterOut
     if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
 
     Write-Host ""
-    Write-Host "[2/9] AppSettings portable-config tests"
+    Write-Host "[2/7] AppSettings portable-config tests"
     & $settingsOut
     if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
 
     Write-Host ""
-    Write-Host "[3/9] ProbeWatchdog heartbeat tests"
+    Write-Host "[3/7] ProbeWatchdog heartbeat tests"
     & $heartbeatOut
     if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
 
     Write-Host ""
-    Write-Host "[4/9] RawDeviceManager classification tests"
-    & $deviceOut
-    if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
-
-    Write-Host ""
-    Write-Host "[5/9] Hook lifecycle + VK_F24 loopback integration"
+    Write-Host "[4/7] Hook lifecycle + VK_F24 loopback integration"
     & $hookOut
     if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
 
     Write-Host ""
-    Write-Host "[6/9] AluPanelRenderer off-screen rendering tests"
+    Write-Host "[5/7] AluPanelRenderer off-screen rendering tests"
     & $renderOut
     if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
 
     Write-Host ""
-    Write-Host "[7/9] 120fps performance benchmarks"
+    Write-Host "[6/7] 120fps performance benchmarks"
     & $perfOut
     if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
 
     Write-Host ""
-    Write-Host "[8/9] GDI/USER resource leak regression"
+    Write-Host "[7/7] GDI/USER resource leak regression"
     & $leakOut
-    if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
-
-    Write-Host ""
-    Write-Host "[9/9] Interception dual-backend logic"
-    & $interceptionOut
     exit $LASTEXITCODE
 }
 finally {
-    Remove-Item $filterOut, $settingsOut, $heartbeatOut, $deviceOut, $hookOut, $perfOut, $leakOut, $renderOut, $interceptionOut -ErrorAction SilentlyContinue
+    Remove-Item $filterOut, $settingsOut, $heartbeatOut, $hookOut, $perfOut, $leakOut, $renderOut -ErrorAction SilentlyContinue
 }

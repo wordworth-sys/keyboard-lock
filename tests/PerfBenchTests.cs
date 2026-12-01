@@ -35,7 +35,7 @@ internal static class PerfBenchTests
 
     private static void BenchPanelDynamicFrames()
     {
-        Size size = new Size(432, 462);
+        Size size = new Size(432, 396);
         const int Frames = 2000;
 
         using (AluPanelRenderer renderer = new AluPanelRenderer())
@@ -43,7 +43,6 @@ internal static class PerfBenchTests
         using (Graphics graphics = Graphics.FromImage(bitmap))
         {
             renderer.State = AluPanelState.Locked;
-            renderer.Scope = LockPolicy.LockScope.BuiltInOnly;
 
             // 首次绘制会构建静态缓存，单独计时，不混入动态帧统计。
             Stopwatch warm = Stopwatch.StartNew();
@@ -68,7 +67,7 @@ internal static class PerfBenchTests
 
             double avg, p95, p99, max;
             Stats(samples, out avg, out p95, out p99, out max);
-            Console.WriteLine("  panel 432x462 dynamic: warm=" + warm.Elapsed.TotalMilliseconds.ToString("0.00")
+            Console.WriteLine("  panel 432x396 dynamic: warm=" + warm.Elapsed.TotalMilliseconds.ToString("0.00")
                 + "ms avg=" + avg.ToString("0.000") + "ms p95=" + p95.ToString("0.000")
                 + "ms p99=" + p99.ToString("0.000") + "ms max=" + max.ToString("0.000") + "ms");
             double limit = IsCi ? 16.0 : 4.0;
@@ -89,7 +88,6 @@ internal static class PerfBenchTests
             AluOsdModel model = new AluOsdModel();
             model.Locked = true;
             model.HookAvailable = true;
-            model.ScopeLabel = "仅锁内置";
 
             double[] samples = new double[Frames];
             for (int i = 0; i < Frames; i++)
@@ -145,7 +143,7 @@ internal static class PerfBenchTests
 
     private static void BenchStaticCacheRebuild()
     {
-        Size size = new Size(432, 462);
+        Size size = new Size(432, 396);
         const int Iterations = 5;
         double total = 0;
 
@@ -164,7 +162,7 @@ internal static class PerfBenchTests
             }
         }
 
-        Console.WriteLine("  static cache rebuild 432x462: avg=" + (total / Iterations).ToString("0.00") + "ms");
+        Console.WriteLine("  static cache rebuild 432x396: avg=" + (total / Iterations).ToString("0.00") + "ms");
     }
 
     private static void Stats(double[] samples, out double avg, out double p95, out double p99, out double max)
