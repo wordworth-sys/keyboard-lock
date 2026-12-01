@@ -211,3 +211,21 @@
   - 9 组回归：`KeyFilter 50` / `AppSettings 12` / `ProbeWatchdog 11` / `RawDevice 23` / `Hook 集成 SKIPPED(headless/UIPI)` / `Render 23` / `PerfBench` 全绿（432×462 动态帧 `avg=2.171ms p95=3.612ms`、OSD `p95=2.011ms`、静态重建 `57.70ms`）/ `Leak` 480 次循环 `gdi=18->18 user=14->14` / `InterceptionTests 14`（新增 `X11–X14` 修饰键阻塞、左右掩码、SAS 按需补发、孤立释放与安全桌面 Reset）。
   - 最终完整压测（`run-stress.ps1 --all`）：100 万按键 `48.3ns/event` 残留 `0/0/0`；UI 帧 `avg=1.316ms p95=2.057ms`；7 天等效压测 `148.4s`，`frame avg=1.430ms p95=2.315ms`，`gdi_delta=0 user_delta=0`，`heap_growth=+0.03%`，`private_drift=+0.12%`。
 - **最终产物与同步**：`dist\KeyboardLock.exe` 与 `E:\AgentWorkspace\_shared\tools\keyboardlock\KeyboardLock.exe` 均为 **`350,720 B` / `3.1.0.0`**，SHA256 `02AF67A5676CCADDEA587C761CD5F3F135EC5A9A32FAA72114B2E64C2C6ABA08`（同步前已停止旧进程 `21516`）。
+
+---
+
+## Interception 驱动安装核查（2026-12-01）
+
+- **触发**：用户要求安装官方 Interception 驱动以启用「仅锁内置 / 仅锁外接」。
+- **官方包**：GitHub `oblitum/Interception` 最新 Release 为 `v1.0.1`（发布于 2017-05-12），资产 `Interception.zip`（389,119 B），SHA256 `AD038963D6413055765128B0B931F6E765147C9916DBA79E65D872B261F9AF10`。
+- **签名核查**：
+  - `install-interception.exe`：`Get-AuthenticodeSignature` = `NotSigned`；
+  - `library\x64\interception.dll`：`NotSigned`；
+  - 从安装器内提取 21 个嵌入 PE（键盘/鼠标 Upper Filter Driver，含多套架构/构建变体）：全部 `NotSigned`。
+- **系统环境**：Windows 11 家庭版 Build 26300；当前会话非管理员；`interception` 驱动服务不存在。
+- **结论**：不执行该未签名安装器、不安装未签名内核驱动、不复制其 DLL、不关闭驱动签名强制，未对系统做任何修改。项目红线要求「严禁绕过 UAC/驱动签名/系统权限」，且该官方包与「已签名发行包」的前提不符。
+- **随附修正**：
+  - `README.md` 删除「签名过滤驱动 / 带数字签名」的错误表述，新增「签名与系统兼容性」说明；
+  - `scripts\install-interception.ps1` 在安装前校验安装器 Authenticode 签名，`NotSigned`/`Invalid` 时直接拒绝并说明原因（卸载路径不受影响）。
+- **影响**：本机继续使用免驱动「全部键盘」模式；只有拿到带有效签名、可在 Secure Boot / DSE 下加载的可信构建后，才可通过脚本启用单键盘分流。
+- **下载位置**：`%TEMP%\KeyboardLock.Interception.v1.0.1\`（仅用于核查，未执行）。

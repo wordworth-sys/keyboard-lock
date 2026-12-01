@@ -7,6 +7,9 @@
 #
 # 说明：
 #   · 驱动为第三方开源组件（https://github.com/oblitum/Interception），安装前请自行确认来源；
+#   · 官方 v1.0.1 发行包（2017 年）的安装器与内核驱动未带 Authenticode 数字签名，
+#     启用 Secure Boot / 驱动签名强制的 64 位 Windows 11 会拒绝加载；本脚本不会关闭签名强制，
+#     检测到安装器签名无效时会直接拒绝安装；
 #   · 安装/卸载驱动需要管理员权限，脚本不会自动提权，只提示以管理员身份重新运行；
 #   · 安装后必须重启电脑一次，驱动才会加载；本脚本不写注册表、不改系统服务配置。
 param(
@@ -106,6 +109,20 @@ if ($Uninstall) {
     }
     Write-Host '驱动卸载命令已完成。建议重启电脑一次，确保键盘回到系统默认驱动。'
     exit 0
+}
+
+$signature = Get-AuthenticodeSignature -LiteralPath $found.Installer
+if ($signature.Status -ne 'Valid') {
+    Write-Host '拒绝安装：安装器没有有效的 Authenticode 数字签名。' -ForegroundColor Red
+    Write-Host ('  文件：{0}' -f $found.Installer)
+    Write-Host ('  状态：{0}' -f $signature.Status)
+    Write-Host ''
+    Write-Host '官方 v1.0.1 发行包（2017 年）内的安装器与键盘/鼠标过滤驱动均未签名；'
+    Write-Host '启用 Secure Boot 或驱动签名强制的 64 位 Windows 11 会拒绝加载此类内核驱动。'
+    Write-Host '本脚本不会关闭驱动签名强制，也不会绕过系统安全策略。'
+    Write-Host ''
+    Write-Host '请改用带有效签名的可信构建，或继续使用默认的免驱动全键盘锁定模式。'
+    exit 2
 }
 
 Write-Host '正在安装 Interception 驱动...'
