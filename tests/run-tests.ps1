@@ -1,4 +1,4 @@
-# Compiles and runs the KeyFilter state-machine tests and AluPanelRenderer off-screen regression tests
+﻿# Compiles and runs the KeyFilter state-machine tests and AluPanelRenderer off-screen regression tests
 # (no hooks are installed, no windows are opened, nothing touches the real keyboard).
 param([string]$ExportPng = '')
 
@@ -72,7 +72,7 @@ $leakOut = Join-Path $env:TEMP 'KeyboardLock.ResourceLeakTests.exe'
 if ($LASTEXITCODE -ne 0) { throw "csc (ResourceLeakTests) failed with exit code $LASTEXITCODE" }
 
 $perfOut = Join-Path $env:TEMP 'KeyboardLock.PerfBenchTests.exe'
-& $csc /nologo /target:exe /platform:x64 /codepage:65001 /warn:4 /warnaserror+ "/out:$perfOut" `
+& $csc /nologo /target:exe /platform:x64 /optimize+ /codepage:65001 /warn:4 /warnaserror+ "/out:$perfOut" `
     /r:System.dll /r:System.Drawing.dll /r:System.Windows.Forms.dll `
     $perfSources
 if ($LASTEXITCODE -ne 0) { throw "csc (PerfBenchTests) failed with exit code $LASTEXITCODE" }

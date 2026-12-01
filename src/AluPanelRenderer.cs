@@ -30,6 +30,7 @@ namespace KeyboardLock.Alu
         private Bitmap glowNormalCache;
         private Bitmap glowLockedCache;
         private Bitmap glowDisabledCache;
+        private Bitmap discShadowCache;
         private Bitmap scopeCache;
         private LockPolicy.LockScope scopeCacheScope;
         private AluPanelState scopeCacheState;
@@ -124,6 +125,7 @@ namespace KeyboardLock.Alu
                 g.SmoothingMode = SmoothingMode.AntiAlias;
                 g.PixelOffsetMode = PixelOffsetMode.HighQuality;
                 g.CompositingQuality = CompositingQuality.Default;
+                g.InterpolationMode = InterpolationMode.NearestNeighbor;
                 g.TextRenderingHint = System.Drawing.Text.TextRenderingHint.AntiAliasGridFit;
 
                 if (staticCache != null)
@@ -137,7 +139,8 @@ namespace KeyboardLock.Alu
                     AluDialPainter.DrawDial(g, m, fonts, State, DialHover, DialPress,
                         LockProgress, LedBreath, dialNormalCache, dialLockedCache, dialDisabledCache,
                         ringNormalCache, ringLockedCache, ringDisabledCache,
-                        glowNormalCache, glowLockedCache, glowDisabledCache, glowAttributes);
+                        glowNormalCache, glowLockedCache, glowDisabledCache,
+                        discShadowCache, glowAttributes);
                 }
 
                 if (c.IntersectsWith(ScopeBounds))
@@ -149,9 +152,6 @@ namespace KeyboardLock.Alu
                     AluScopeBarPainter.DrawOverlay(g, m, fonts, Scope, State, HoverScopeSegment,
                         LedBreath, PerDeviceSupported);
                 }
-
-                if (c.IntersectsWith(m.WindowTitle))
-                    AluTitleBarPainter.DrawTitle(g, m, fonts);
 
                 // 窗口键正常态已在静态缓存中；只有悬停动画期间才重画。
                 if ((HoverMinimize > 0.002f || HoverClose > 0.002f)
@@ -275,6 +275,7 @@ namespace KeyboardLock.Alu
             glowNormalCache = AluDialPainter.RenderGlowBitmap(metrics, AluPanelState.Unlocked);
             glowLockedCache = AluDialPainter.RenderGlowBitmap(metrics, AluPanelState.Locked);
             glowDisabledCache = AluDialPainter.RenderGlowBitmap(metrics, AluPanelState.Unavailable);
+            discShadowCache = AluDialPainter.RenderDiscShadowBitmap(metrics);
         }
 
         private void EnsureScopeCache()
@@ -315,6 +316,7 @@ namespace KeyboardLock.Alu
             if (glowNormalCache != null) { glowNormalCache.Dispose(); glowNormalCache = null; }
             if (glowLockedCache != null) { glowLockedCache.Dispose(); glowLockedCache = null; }
             if (glowDisabledCache != null) { glowDisabledCache.Dispose(); glowDisabledCache = null; }
+            if (discShadowCache != null) { discShadowCache.Dispose(); discShadowCache = null; }
             visualCacheScale = -1f;
         }
 
@@ -351,6 +353,7 @@ namespace KeyboardLock.Alu
                     AluDialPainter.DrawGrooveStatic(g, metrics);
                     AluScopeBarPainter.DrawShell(g, metrics);
                     AluFooterPainter.Draw(g, metrics, fonts);
+                    AluTitleBarPainter.DrawTitle(g, metrics, fonts);
                     AluTitleBarPainter.DrawWindowSlot(g, metrics);
                     AluTitleBarPainter.DrawWindowKeys(g, metrics, 0f, 0f);
                 }

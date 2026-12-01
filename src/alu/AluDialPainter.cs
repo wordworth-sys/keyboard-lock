@@ -18,6 +18,9 @@ namespace KeyboardLock.Alu
         private const float RingWidth = 6.5f;
         private const float RingGrooveWidth = 14f;
         internal const float GlowPadding = 26f;
+        private const float DiscShadowPadding = 10f;
+
+        [ThreadStatic] private static ColorMatrix sharedGlowMatrix;
 
         public static void DrawGrooveStatic(Graphics g, AluMetrics m)
         {
@@ -98,12 +101,31 @@ namespace KeyboardLock.Alu
             return bitmap;
         }
 
+        /// <summary>预渲染圆形金属盘底部柔和投影，运行时直接 DrawImageUnscaled 拷贝。</summary>
+        public static Bitmap RenderDiscShadowBitmap(AluMetrics m)
+        {
+            int padding = (int)Math.Ceiling(DiscShadowPadding * m.Scale);
+            int width = Math.Max(2, (int)Math.Ceiling(m.DialDisc.Width)) + padding * 2;
+            int height = Math.Max(2, (int)Math.Ceiling(m.DialDisc.Height)) + padding * 2;
+            Bitmap bitmap = new Bitmap(width, height, PixelFormat.Format32bppPArgb);
+            using (Graphics g = Graphics.FromImage(bitmap))
+            {
+                g.SmoothingMode = SmoothingMode.AntiAlias;
+                g.PixelOffsetMode = PixelOffsetMode.HighQuality;
+                g.CompositingQuality = CompositingQuality.Default;
+                g.Clear(Color.Transparent);
+                DrawDiscShadow(g, new RectangleF(padding, padding, m.DialDisc.Width, m.DialDisc.Height),
+                    AluPalette.DialMetalShadow, 0f, 6f * m.Scale);
+            }
+            return bitmap;
+        }
+
         public static void DrawDial(Graphics g, AluMetrics m, AluFonts fonts, AluPanelState state,
             float hover, float press, float lockProgress, float breath,
             Bitmap normalCache, Bitmap lockedCache, Bitmap disabledCache,
             Bitmap ringNormalCache, Bitmap ringLockedCache, Bitmap ringDisabledCache,
             Bitmap glowNormalCache, Bitmap glowLockedCache, Bitmap glowDisabledCache,
-            ImageAttributes glowAttributes)
+            Bitmap discShadowCache, ImageAttributes glowAttributes)
         {
             if (hover < 0f) hover = 0f;
             if (hover > 1f) hover = 1f;
@@ -139,8 +161,19 @@ namespace KeyboardLock.Alu
             float shadowOffset = (3.5f - 1.2f * press) * s;
             float shadowSpread = (6f - 2f * lockProgress - 1.2f * press) * s;
             if (shadowOffset > 0.2f)
-                AluSurface.DrawDropShadow(g, discRect, m.DialDiscRadiusPx, AluPalette.DialMetalShadow,
-                    shadowOffset, shadowSpread);
+            {
+                if (discShadowCache != null)
+                {
+                    int shadowPad = (int)Math.Ceiling(DiscShadowPadding * s);
+                    g.DrawImageUnscaled(discShadowCache,
+                        (int)Math.Round(discRect.X) - shadowPad,
+                        (int)Math.Round(discRect.Y + shadowOffset) - shadowPad);
+                }
+                else
+                {
+                    DrawDiscShadow(g, discRect, AluPalette.DialMetalShadow, shadowOffset, shadowSpread);
+                }
+            }
 
             Bitmap cache = disabled ? disabledCache : (locked ? lockedCache : normalCache);
             if (cache != null)
@@ -153,8 +186,7 @@ namespace KeyboardLock.Alu
                 if (alpha > 0)
                 {
                     using (SolidBrush tint = new SolidBrush(Color.FromArgb(alpha, 255, 255, 255)))
-                    using (GraphicsPath path = AluSurface.RoundedPath(discRect, m.DialDiscRadiusPx))
-                        g.FillPath(tint, path);
+                        g.FillEllipse(tint, discRect);
                 }
             }
 
@@ -169,6 +201,28 @@ namespace KeyboardLock.Alu
             using (Pen edge = new Pen(AluPalette.DialMetalEdge, 1f * s))
                 g.DrawEllipse(edge, discRect.Left + 0.5f * s, discRect.Top + 0.5f * s,
                     discRect.Width - 1f * s, discRect.Height - 1f * s);
+        }
+
+        /// <summary>圆形金属盘投影：直接沿椭圆填充，避免每帧构造 5 个 GraphicsPath。</summary>
+        private static void DrawDiscShadow(Graphics g, RectangleF r, Color color, float offsetY, float spread)
+        {
+            const int Layers = 5;
+            using (SolidBrush brush = new SolidBrush(Color.Black))
+            {
+                for (int i = Layers; i >= 1; i--)
+                {
+                    float t = (float)i / Layers;
+                    float expand = spread * t;
+                    int alpha = (int)Math.Round(color.A * (1f - t) * 0.9f);
+                    if (alpha <= 0)
+                        continue;
+
+                    brush.Color = Color.FromArgb(alpha, color.R, color.G, color.B);
+                    g.FillEllipse(brush,
+                        r.X - expand, r.Y + offsetY - expand,
+                        r.Width + expand * 2f, r.Height + expand * 2f);
+                }
+            }
         }
 
         private static void DrawGlowLayers(Graphics g, AluMetrics m, AluPanelState state)
@@ -217,7 +271,12 @@ namespace KeyboardLock.Alu
             int x = (int)Math.Round(m.DialOuter.Left) - padding;
             int y = (int)Math.Round(m.DialOuter.Top) - padding;
 
-            ColorMatrix matrix = new ColorMatrix();
+            ColorMatrix matrix = sharedGlowMatrix;
+            if (matrix == null)
+            {
+                matrix = new ColorMatrix();
+                sharedGlowMatrix = matrix;
+            }
             matrix.Matrix00 = alphaScale;
             matrix.Matrix11 = alphaScale;
             matrix.Matrix22 = alphaScale;

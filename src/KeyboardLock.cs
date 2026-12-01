@@ -12,6 +12,12 @@ public class KeyboardLockForm : Form
 {
     private const int WM_NCLBUTTONDOWN = 0xA1;
     private const int HTCAPTION = 0x2;
+    private const int WM_INPUT_DEVICE_CHANGE = 0x00FE;
+
+    private const uint RIDEV_REMOVE = 0x00000001;
+    private const uint RIDEV_DEVNOTIFY = 0x00002000;
+    private const ushort HID_USAGE_PAGE_GENERIC = 0x01;
+    private const ushort HID_USAGE_GENERIC_KEYBOARD = 0x06;
 
     private const uint SWP_NOSIZE = 0x0001;
     private const uint SWP_NOMOVE = 0x0002;
@@ -19,6 +25,15 @@ public class KeyboardLockForm : Form
 
     private static readonly IntPtr HWND_TOPMOST = new IntPtr(-1);
     private static readonly IntPtr HWND_NOTOPMOST = new IntPtr(-2);
+
+    [StructLayout(LayoutKind.Sequential)]
+    private struct RAWINPUTDEVICE
+    {
+        public ushort usUsagePage;
+        public ushort usUsage;
+        public uint dwFlags;
+        public IntPtr hwndTarget;
+    }
 
     [DllImport("user32.dll")]
     private static extern bool ReleaseCapture();
@@ -28,6 +43,9 @@ public class KeyboardLockForm : Form
 
     [DllImport("user32.dll")]
     private static extern bool SetWindowPos(IntPtr hWnd, IntPtr hWndInsertAfter, int x, int y, int cx, int cy, uint flags);
+
+    [DllImport("user32.dll", SetLastError = true)]
+    private static extern bool RegisterRawInputDevices(ref RAWINPUTDEVICE pRawInputDevices, uint uiNumDevices, uint cbSize);
 
     [DllImport("gdi32.dll")]
     private static extern IntPtr CreateRoundRectRgn(int nLeftRect, int nTopRect, int nRightRect, int nBottomRect, int nWidthEllipse, int nHeightEllipse);
@@ -68,6 +86,7 @@ public class KeyboardLockForm : Form
     private Font menuFont;
     private Font menuFontBold;
     private int deviceRefreshPending;
+    private bool deviceNotifyRegistered;
     private System.Windows.Forms.Timer hookWatchTimer;
     private System.Windows.Forms.Timer trimTimer;
     private int retryCountdown;
@@ -101,7 +120,6 @@ public class KeyboardLockForm : Form
 
         KeyboardHook.HotkeyToggled += OnHotkeyToggled;
         KeyboardHook.ProbeFaulted += OnProbeFaulted;
-        KeyboardHook.DeviceListChanged += OnDeviceListChanged;
         Shown += OnFormShown;
 
         // 配置必须在第一次装钩子前加载好：口令热更新到状态机，锁定模式稍后由设备拓扑解析。
@@ -491,6 +509,7 @@ public class KeyboardLockForm : Form
         {
         }
 
+        RegisterDeviceNotifications();
         StartHook();
     }
 
@@ -500,9 +519,51 @@ public class KeyboardLockForm : Form
         hookAvailable = KeyboardHook.Start(out error);
         hookError = error;
 
-        // 钩子装好后再枚举设备：Raw Input 消息窗已经存在，热插拔事件不会漏掉。
+        // 钩子装好后再枚举设备：热插拔监听已就绪，不会漏掉外接键盘插拔事件。
         RefreshTopology();
         ApplyScope();
+    }
+
+    private void RegisterDeviceNotifications()
+    {
+        if (deviceNotifyRegistered || !IsHandleCreated)
+            return;
+
+        try
+        {
+            RAWINPUTDEVICE device = new RAWINPUTDEVICE();
+            device.usUsagePage = HID_USAGE_PAGE_GENERIC;
+            device.usUsage = HID_USAGE_GENERIC_KEYBOARD;
+            device.dwFlags = RIDEV_DEVNOTIFY;
+            device.hwndTarget = Handle;
+
+            deviceNotifyRegistered = RegisterRawInputDevices(
+                ref device, 1, (uint)Marshal.SizeOf(typeof(RAWINPUTDEVICE)));
+        }
+        catch (Exception)
+        {
+            deviceNotifyRegistered = false;
+        }
+    }
+
+    private void UnregisterDeviceNotifications()
+    {
+        if (!deviceNotifyRegistered)
+            return;
+
+        deviceNotifyRegistered = false;
+        try
+        {
+            RAWINPUTDEVICE remove = new RAWINPUTDEVICE();
+            remove.usUsagePage = HID_USAGE_PAGE_GENERIC;
+            remove.usUsage = HID_USAGE_GENERIC_KEYBOARD;
+            remove.dwFlags = RIDEV_REMOVE;
+            remove.hwndTarget = IntPtr.Zero;
+            RegisterRawInputDevices(ref remove, 1, (uint)Marshal.SizeOf(typeof(RAWINPUTDEVICE)));
+        }
+        catch (Exception)
+        {
+        }
     }
 
     /// <summary>同步刷新键盘拓扑（枚举通常只需几毫秒；菜单打开、启动时调用）。</summary>
@@ -523,7 +584,7 @@ public class KeyboardLockForm : Form
         KeyboardHook.SetScope(scope);
     }
 
-    /// <summary>热插拔事件在钩子线程触发：转到后台枚举，再封送回 UI 更新菜单与状态。</summary>
+    /// <summary>主窗体收到系统键盘增减通知：转到后台枚举并失效驱动硬件缓存，再封送回 UI 更新。</summary>
     private void OnDeviceListChanged()
     {
         if (Interlocked.Exchange(ref deviceRefreshPending, 1) != 0)
@@ -534,6 +595,7 @@ public class KeyboardLockForm : Form
             try
             {
                 RawDeviceManager.Refresh();
+                KeyboardHook.InvalidateDeviceKinds();
             }
             finally
             {
@@ -885,10 +947,10 @@ public class KeyboardLockForm : Form
 
         KeyboardHook.HotkeyToggled -= OnHotkeyToggled;
         KeyboardHook.ProbeFaulted -= OnProbeFaulted;
-        KeyboardHook.DeviceListChanged -= OnDeviceListChanged;
         // SystemEvents 是进程级静态事件：不注销会让本窗体对象一直被它引用。
         SystemEvents.SessionSwitch -= OnSessionSwitch;
         SystemEvents.PowerModeChanged -= OnPowerModeChanged;
+        UnregisterDeviceNotifications();
         KeyboardHook.Stop(); // 同时会解除锁定
 
         if (osd != null)
@@ -942,6 +1004,12 @@ public class KeyboardLockForm : Form
 
     protected override void WndProc(ref Message m)
     {
+        if (m.Msg == WM_INPUT_DEVICE_CHANGE)
+        {
+            OnDeviceListChanged();
+            return;
+        }
+
         if (Program.ShowInstanceMessage != 0 && m.Msg == Program.ShowInstanceMessage)
         {
             ShowFromTray();

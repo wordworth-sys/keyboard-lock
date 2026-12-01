@@ -24,6 +24,10 @@ internal static class InterceptionTests
             Case("X8 无驱动/无 DLL 时 TryStart 返回 false 且不残留线程与上下文", TestNoDriverFallback),
             Case("X9 免驱动后端强制 AllKeyboards，绝不按偏好假装分流", TestScopeForcedToAll),
             Case("X10 ShouldRequestGuide：免驱动时内置/外接点击转引导", TestScopeGuideDecision),
+            Case("X11 锁定键盘的 Ctrl/Alt 不得无条件漏放，物理与放行态独立记录", TestLockedModifiersBlockedAndTracked),
+            Case("X12 左右 Ctrl/Alt 位掩码：同按同侧/两侧松开其一仍保持按住", TestLeftRightModifierBitmasks),
+            Case("X13 Ctrl+Alt+Del 按需补发被锁修饰键并对称释放 KEYUP", TestSasSynthesizedModifiers),
+            Case("X14 提前松开修饰键清理孤立补发状态 + 安全桌面 Reset 清零", TestSasOrphanAndSecureReset),
         };
 
         foreach (var t in tests)
@@ -201,6 +205,145 @@ internal static class InterceptionTests
         Check(!AluScopePolicy.ShouldRequestGuide(false, AluHitTarget.ScopeAll), "no-driver all click -> direct select");
         Check(!AluScopePolicy.ShouldRequestGuide(true, AluHitTarget.ScopeBuiltIn), "driver built-in click -> direct select");
         Check(!AluScopePolicy.ShouldRequestGuide(true, AluHitTarget.ScopeExternal), "driver external click -> direct select");
+    }
+
+    private static void TestLockedModifiersBlockedAndTracked()
+    {
+        KeyFilter filter = new KeyFilter();
+        InterceptionSasTracker tracker = new InterceptionSasTracker();
+
+        int ctrlDown = filter.Process(InterceptionBackend.VkLControl, 0x1D, false, 1000, true,
+            LockPolicy.RawKeyboardKind.BuiltIn, LockPolicy.LockScope.BuiltInOnly);
+        Check(ctrlDown == KeyFilter.Block, "locked built-in LCtrl must be blocked, got " + ctrlDown);
+        tracker.RecordPhysical(1, InterceptionBackend.VkLControl, false);
+
+        int altDown = filter.Process(InterceptionBackend.VkLMenu, 0x38, false, 1020, true,
+            LockPolicy.RawKeyboardKind.BuiltIn, LockPolicy.LockScope.BuiltInOnly);
+        Check(altDown == KeyFilter.Block, "locked built-in LAlt must be blocked, got " + altDown);
+        tracker.RecordPhysical(1, InterceptionBackend.VkLMenu, false);
+
+        Check(tracker.IsAnyCtrlHeld() && !tracker.IsAnyCtrlForwarded(), "locked LCtrl held physically, not forwarded");
+        Check(tracker.IsAnyAltHeld() && !tracker.IsAnyAltForwarded(), "locked LAlt held physically, not forwarded");
+
+        int extCtrlDown = filter.Process(InterceptionBackend.VkLControl, 0x1D, false, 1040, true,
+            LockPolicy.RawKeyboardKind.External, LockPolicy.LockScope.BuiltInOnly);
+        Check(extCtrlDown == KeyFilter.Pass, "external LCtrl must pass");
+        tracker.RecordPhysical(2, InterceptionBackend.VkLControl, false);
+        tracker.RecordForwarded(2, InterceptionBackend.VkLControl, false);
+        Check(tracker.IsAnyCtrlForwarded(), "external LCtrl must mark forwarded");
+
+        int extCtrlUp = filter.Process(InterceptionBackend.VkLControl, 0x1D, true, 1060, true,
+            LockPolicy.RawKeyboardKind.External, LockPolicy.LockScope.BuiltInOnly);
+        Check(extCtrlUp == KeyFilter.Pass, "external LCtrl up must pass");
+        tracker.RecordPhysical(2, InterceptionBackend.VkLControl, true);
+        tracker.RecordForwarded(2, InterceptionBackend.VkLControl, true);
+
+        int builtInAltUp = filter.Process(InterceptionBackend.VkLMenu, 0x38, true, 1080, true,
+            LockPolicy.RawKeyboardKind.BuiltIn, LockPolicy.LockScope.BuiltInOnly);
+        Check(builtInAltUp == KeyFilter.Block, "locked LAlt up must stay paired & swallowed");
+        tracker.RecordPhysical(1, InterceptionBackend.VkLMenu, true);
+
+        int builtInCtrlUp = filter.Process(InterceptionBackend.VkLControl, 0x1D, true, 1100, true,
+            LockPolicy.RawKeyboardKind.BuiltIn, LockPolicy.LockScope.BuiltInOnly);
+        Check(builtInCtrlUp == KeyFilter.Block, "locked LCtrl up must stay paired & swallowed");
+        tracker.RecordPhysical(1, InterceptionBackend.VkLControl, true);
+
+        Check(!tracker.IsAnyCtrlHeld() && !tracker.IsAnyCtrlForwarded(), "Ctrl tracker must return clean");
+        Check(!tracker.IsAnyAltHeld() && !tracker.IsAnyAltForwarded(), "Alt tracker must return clean");
+        Check(filter.HeldCount == 0 && filter.PassedCount == 0 && filter.SwallowedCount == 0, "KeyFilter must have 0 leaks");
+    }
+
+    private static void TestLeftRightModifierBitmasks()
+    {
+        InterceptionSasTracker tracker = new InterceptionSasTracker();
+
+        tracker.RecordPhysical(1, InterceptionBackend.VkLControl, false);
+        tracker.RecordPhysical(1, InterceptionBackend.VkRControl, false);
+        tracker.RecordPhysical(1, InterceptionBackend.VkRControl, true);
+        Check(tracker.IsAnyCtrlHeld(), "releasing RCtrl while LCtrl held must keep Ctrl active");
+        tracker.RecordPhysical(1, InterceptionBackend.VkLControl, true);
+        Check(!tracker.IsAnyCtrlHeld(), "releasing both Ctrls must clear physical Ctrl");
+
+        tracker.RecordPhysical(1, InterceptionBackend.VkLMenu, false);
+        tracker.RecordPhysical(2, InterceptionBackend.VkRMenu, false);
+        tracker.RecordPhysical(2, InterceptionBackend.VkRMenu, true);
+        Check(tracker.IsAnyAltHeld(), "releasing RAlt on device 2 must keep device 1 LAlt held");
+        tracker.RecordPhysical(1, InterceptionBackend.VkLMenu, true);
+        Check(!tracker.IsAnyAltHeld(), "releasing remaining LAlt must clear physical Alt");
+
+        tracker.RecordForwarded(2, InterceptionBackend.VkLControl, false);
+        tracker.RecordForwarded(2, InterceptionBackend.VkRControl, false);
+        tracker.RecordForwarded(2, InterceptionBackend.VkLControl, true);
+        Check(tracker.IsAnyCtrlForwarded(), "forwarded RCtrl stays tracked until up");
+        tracker.RecordForwarded(2, InterceptionBackend.VkRControl, true);
+        Check(!tracker.IsAnyCtrlForwarded(), "forwarded Ctrl clears when both sides released");
+    }
+
+    private static void TestSasSynthesizedModifiers()
+    {
+        InterceptionSasTracker tracker = new InterceptionSasTracker();
+
+        // A：内置被锁时按 Ctrl+Alt+Del -> 按需补发 LCtrl/LAlt DOWN，并在 Del UP 对称释放
+        tracker.RecordPhysical(1, InterceptionBackend.VkLControl, false);
+        tracker.RecordPhysical(1, InterceptionBackend.VkLMenu, false);
+
+        bool synthCtrl, synthAlt;
+        Check(tracker.TryBeginSas(0x53, false, out synthCtrl, out synthAlt), "SAS must trigger on Del down");
+        Check(synthCtrl && synthAlt, "both blocked modifiers must be synthesized");
+
+        bool repeatCtrl, repeatAlt;
+        Check(tracker.TryBeginSas(0x53, false, out repeatCtrl, out repeatAlt), "repeat Del down stays SAS");
+        Check(!repeatCtrl && !repeatAlt, "repeat Del down must not re-synthesize modifiers");
+
+        bool relAlt, relCtrl;
+        Check(tracker.TryFinishSas(0x53, true, out relAlt, out relCtrl), "Del up finishes SAS");
+        Check(relAlt && relCtrl, "Del up must release both synthesized modifiers");
+        Check(!tracker.TryFinishSas(0x53, true, out relAlt, out relCtrl), "second Del up must not finish again");
+
+        tracker.Reset();
+
+        // B：混合双键盘，外接已放行 LCtrl，内置被锁仅缺 LAlt -> 只补发并释放 LAlt
+        tracker.RecordPhysical(2, InterceptionBackend.VkLControl, false);
+        tracker.RecordForwarded(2, InterceptionBackend.VkLControl, false);
+        tracker.RecordPhysical(1, InterceptionBackend.VkLMenu, false);
+
+        Check(tracker.TryBeginSas(0x53, false, out synthCtrl, out synthAlt), "hybrid SAS must trigger");
+        Check(!synthCtrl && synthAlt, "already forwarded LCtrl must not be synthesized");
+
+        Check(tracker.TryFinishSas(0x53, true, out relAlt, out relCtrl), "hybrid Del up finishes SAS");
+        Check(relAlt && !relCtrl, "only synthesized LAlt should be released");
+    }
+
+    private static void TestSasOrphanAndSecureReset()
+    {
+        InterceptionSasTracker tracker = new InterceptionSasTracker();
+
+        tracker.RecordPhysical(1, InterceptionBackend.VkLControl, false);
+        tracker.RecordPhysical(1, InterceptionBackend.VkLMenu, false);
+        bool synthCtrl, synthAlt;
+        Check(tracker.TryBeginSas(0x53, false, out synthCtrl, out synthAlt) && synthCtrl && synthAlt, "begin SAS");
+
+        // 用户先松开 Alt，再松开 Del：Alt UP 触发时立刻清掉孤立的合成 LAlt，Del UP 只剩 LCtrl
+        tracker.RecordPhysical(1, InterceptionBackend.VkLMenu, true);
+        bool orphanAlt, orphanCtrl;
+        tracker.TryReleaseOrphanedSynthesized(true, out orphanAlt, out orphanCtrl);
+        Check(orphanAlt && !orphanCtrl, "early LAlt release must clear orphaned synthesized LAlt only");
+
+        bool relAlt, relCtrl;
+        Check(tracker.TryFinishSas(0x53, true, out relAlt, out relCtrl), "Del up completes remaining SAS");
+        Check(!relAlt && relCtrl, "Del up must release remaining LCtrl without double-releasing LAlt");
+
+        // 切入安全桌面 Reset：所有按住与 SAS 挂起态立即清零
+        tracker.RecordPhysical(1, InterceptionBackend.VkLControl, false);
+        tracker.RecordPhysical(1, InterceptionBackend.VkLMenu, false);
+        tracker.TryBeginSas(0x53, false, out synthCtrl, out synthAlt);
+        tracker.Reset();
+
+        Check(!tracker.IsAnyCtrlHeld() && !tracker.IsAnyAltHeld(), "Reset clears physical modifiers");
+        Check(!tracker.IsAnyCtrlForwarded() && !tracker.IsAnyAltForwarded(), "Reset clears forwarded modifiers");
+        Check(!tracker.TryFinishSas(0x53, true, out relAlt, out relCtrl), "Reset clears pending SAS Delete");
+        tracker.TryReleaseOrphanedSynthesized(true, out orphanAlt, out orphanCtrl);
+        Check(!orphanAlt && !orphanCtrl, "Reset clears synthesized modifier flags");
     }
 
     private static int Map(ushort code, ushort state)

@@ -142,12 +142,12 @@ internal static class InterceptionBackend
 
     // 驱动线程独占：按键状态机与硬件 ID 预分配缓冲，热路径零堆分配。
     private static readonly KeyFilter filter = new KeyFilter();
+    private static readonly InterceptionSasTracker sasTracker = new InterceptionSasTracker();
     private static IntPtr hardwareIdBuffer;
 
-    // 内核层看到的物理修饰键状态：Ctrl+Alt+Del 必须在驱动层强制放行。
-    private static bool ctrlHeld;
-    private static bool altHeld;
-    private static bool sasDeleteHeld;
+    // 仅驱动线程读写：检测从普通桌面进入安全桌面的瞬间，以清理残留状态。
+    private static bool hasSecureCheck;
+    private static bool wasSecureDesktop;
 
     internal static bool IsRunning
     {
@@ -219,9 +219,9 @@ internal static class InterceptionBackend
             Interlocked.Exchange(ref invalidateKindsRequested, 0);
             secureCheckTick = 0;
             secureDesktopActive = false;
-            ctrlHeld = false;
-            altHeld = false;
-            sasDeleteHeld = false;
+            hasSecureCheck = false;
+            wasSecureDesktop = false;
+            sasTracker.Reset();
             Array.Clear(deviceKindKnown, 0, deviceKindKnown.Length);
             filter.ResetHeld();
 
@@ -322,9 +322,9 @@ internal static class InterceptionBackend
             }
 
             Volatile.Write(ref running, 0);
-            ctrlHeld = false;
-            altHeld = false;
-            sasDeleteHeld = false;
+            hasSecureCheck = false;
+            wasSecureDesktop = false;
+            sasTracker.Reset();
         }
     }
 
@@ -596,9 +596,7 @@ internal static class InterceptionBackend
                 if (Interlocked.Exchange(ref resetHeldRequested, 0) != 0)
                 {
                     filter.ResetHeld();
-                    ctrlHeld = false;
-                    altHeld = false;
-                    sasDeleteHeld = false;
+                    sasTracker.Reset();
                 }
 
                 if (Interlocked.Exchange(ref invalidateKindsRequested, 0) != 0)
@@ -657,45 +655,56 @@ internal static class InterceptionBackend
             return;
         }
 
-        if (!isUp)
+        // 安全桌面（登录 / UAC / 锁屏）：切入瞬间清掉普通桌面残余按住态，并放行一切以免锁死密码框。
+        bool secureNow = IsSecureDesktopActive();
+        if (secureNow)
         {
-            if (IsControlOrAlt(vk))
+            if (!hasSecureCheck || !wasSecureDesktop)
             {
-                if (vk == VkLControl || vk == VkRControl || vk == 0x11)
-                    ctrlHeld = true;
-                else
-                    altHeld = true;
+                filter.ResetHeld();
+                sasTracker.Reset();
             }
+            hasSecureCheck = true;
+            wasSecureDesktop = true;
+            SendStroke(activeContext, device, ref stroke);
+            return;
         }
-        else
-        {
-            if (vk == VkLControl || vk == VkRControl || vk == 0x11)
-                ctrlHeld = false;
-            else if (vk == VkLMenu || vk == VkRMenu || vk == 0x12)
-                altHeld = false;
-        }
+        hasSecureCheck = true;
+        wasSecureDesktop = false;
 
-        // 安全桌面（登录 / UAC / 锁屏）：放行一切，否则用户在密码框里一个字都打不进去。
-        if (IsSecureDesktopActive())
+        sasTracker.RecordPhysical(device, vk, isUp);
+
+        bool synthCtrlDown;
+        bool synthAltDown;
+        if (sasTracker.TryBeginSas(code, isUp, out synthCtrlDown, out synthAltDown))
         {
+            if (synthCtrlDown)
+                SendSynthesizedKey(activeContext, device, 0x1D, false);
+            if (synthAltDown)
+                SendSynthesizedKey(activeContext, device, 0x38, false);
             SendStroke(activeContext, device, ref stroke);
             return;
         }
 
-        // 安全铁律：Ctrl+Alt+Del 直接放行；其 KEYUP 也继续放行，避免系统逻辑卡键。
-        if (!isUp && MustForceSasPassthrough(code, ctrlHeld, altHeld))
+        bool finishAltUp;
+        bool finishCtrlUp;
+        if (sasTracker.TryFinishSas(code, isUp, out finishAltUp, out finishCtrlUp))
         {
-            sasDeleteHeld = true;
             SendStroke(activeContext, device, ref stroke);
+            if (finishAltUp)
+                SendSynthesizedKey(activeContext, device, 0x38, true);
+            if (finishCtrlUp)
+                SendSynthesizedKey(activeContext, device, 0x1D, true);
             return;
         }
 
-        if (isUp && sasDeleteHeld && IsSasDeleteScan(code))
-        {
-            sasDeleteHeld = false;
-            SendStroke(activeContext, device, ref stroke);
-            return;
-        }
+        bool orphanAltUp;
+        bool orphanCtrlUp;
+        sasTracker.TryReleaseOrphanedSynthesized(isUp, out orphanAltUp, out orphanCtrlUp);
+        if (orphanAltUp)
+            SendSynthesizedKey(activeContext, device, 0x38, true);
+        if (orphanCtrlUp)
+            SendSynthesizedKey(activeContext, device, 0x1D, true);
 
         int scanForFilter = code | (((state & KeyE0) != 0) ? 0x100 : 0);
         LockPolicy.RawKeyboardKind kind = ResolveDeviceKind(activeContext, device);
@@ -715,9 +724,20 @@ internal static class InterceptionBackend
             return; // 热键本身不送给系统，避免前台程序收到孤立按键
         }
 
-        // Ctrl / Alt 必须始终送到系统：它们本身不产生字符，却是 Ctrl+Alt+Del 的前置条件。
-        if (action == KeyFilter.Pass || IsControlOrAlt(vk))
+        if (action == KeyFilter.Pass)
+        {
+            sasTracker.RecordForwarded(device, vk, isUp);
             SendStroke(activeContext, device, ref stroke);
+        }
+    }
+
+    private static void SendSynthesizedKey(IntPtr activeContext, int device, ushort code, bool isUp)
+    {
+        InterceptionStroke synth = new InterceptionStroke();
+        synth.Key.Code = code;
+        synth.Key.State = isUp ? KeyUp : (ushort)0;
+        synth.Key.Information = 0;
+        SendStroke(activeContext, device, ref synth);
     }
 
     private static void SendStroke(IntPtr activeContext, int device, ref InterceptionStroke stroke)
@@ -788,5 +808,161 @@ internal static class InterceptionBackend
             secureCheckTick = now;
         }
         return secureDesktopActive;
+    }
+}
+
+/// <summary>
+/// 纯托管修饰键与 SAS（Ctrl+Alt+Del）状态追踪器：
+///   · 按设备 ID 与左右键位掩码独立记录物理按住态与已放行给系统的修饰键态；
+///   · 被锁键盘上的 Ctrl / Alt 照常随策略拦截，不再无条件漏放；
+///   · 仅当任意物理键盘按出 Ctrl+Alt+Del 时，按需临时补发未被放行的 Ctrl / Alt DOWN 与 Delete，
+///     并在 Delete 抬起或修饰键提前松开时补齐对称 KEYUP。
+/// </summary>
+internal sealed class InterceptionSasTracker
+{
+    private const int ModLCtrl = 1 << 0;
+    private const int ModRCtrl = 1 << 1;
+    private const int ModLAlt = 1 << 2;
+    private const int ModRAlt = 1 << 3;
+    private const int MaskCtrl = ModLCtrl | ModRCtrl;
+    private const int MaskAlt = ModLAlt | ModRAlt;
+
+    private readonly byte[] physicalMods = new byte[InterceptionBackend.MaxKeyboards + 1];
+    private readonly byte[] forwardedMods = new byte[InterceptionBackend.MaxKeyboards + 1];
+    private bool sasDeleteHeld;
+    private int sasSynthesizedMods;
+
+    public void Reset()
+    {
+        Array.Clear(physicalMods, 0, physicalMods.Length);
+        Array.Clear(forwardedMods, 0, forwardedMods.Length);
+        sasDeleteHeld = false;
+        sasSynthesizedMods = 0;
+    }
+
+    public void RecordPhysical(int device, int vk, bool isUp)
+    {
+        UpdateMask(physicalMods, device, vk, isUp);
+    }
+
+    public void RecordForwarded(int device, int vk, bool isUp)
+    {
+        UpdateMask(forwardedMods, device, vk, isUp);
+    }
+
+    public bool IsAnyCtrlHeld()
+    {
+        return HasAnyMask(physicalMods, MaskCtrl);
+    }
+
+    public bool IsAnyAltHeld()
+    {
+        return HasAnyMask(physicalMods, MaskAlt);
+    }
+
+    public bool IsAnyCtrlForwarded()
+    {
+        return HasAnyMask(forwardedMods, MaskCtrl);
+    }
+
+    public bool IsAnyAltForwarded()
+    {
+        return HasAnyMask(forwardedMods, MaskAlt);
+    }
+
+    public bool TryBeginSas(ushort code, bool isUp, out bool synthCtrlDown, out bool synthAltDown)
+    {
+        if (!isUp && InterceptionBackend.MustForceSasPassthrough(code, IsAnyCtrlHeld(), IsAnyAltHeld()))
+        {
+            sasDeleteHeld = true;
+            synthCtrlDown = !IsAnyCtrlForwarded() && (sasSynthesizedMods & ModLCtrl) == 0;
+            if (synthCtrlDown)
+                sasSynthesizedMods |= ModLCtrl;
+
+            synthAltDown = !IsAnyAltForwarded() && (sasSynthesizedMods & ModLAlt) == 0;
+            if (synthAltDown)
+                sasSynthesizedMods |= ModLAlt;
+
+            return true;
+        }
+
+        synthCtrlDown = false;
+        synthAltDown = false;
+        return false;
+    }
+
+    public bool TryFinishSas(ushort code, bool isUp, out bool releaseAltUp, out bool releaseCtrlUp)
+    {
+        if (isUp && sasDeleteHeld && InterceptionBackend.IsSasDeleteScan(code))
+        {
+            sasDeleteHeld = false;
+            releaseAltUp = (sasSynthesizedMods & ModLAlt) != 0;
+            releaseCtrlUp = (sasSynthesizedMods & ModLCtrl) != 0;
+            sasSynthesizedMods = 0;
+            return true;
+        }
+
+        releaseAltUp = false;
+        releaseCtrlUp = false;
+        return false;
+    }
+
+    public void TryReleaseOrphanedSynthesized(bool isUp, out bool releaseAltUp, out bool releaseCtrlUp)
+    {
+        releaseAltUp = false;
+        releaseCtrlUp = false;
+
+        if (!isUp || sasSynthesizedMods == 0)
+            return;
+
+        if ((sasSynthesizedMods & ModLAlt) != 0 && !IsAnyAltHeld())
+        {
+            releaseAltUp = true;
+            sasSynthesizedMods &= ~ModLAlt;
+        }
+
+        if ((sasSynthesizedMods & ModLCtrl) != 0 && !IsAnyCtrlHeld())
+        {
+            releaseCtrlUp = true;
+            sasSynthesizedMods &= ~ModLCtrl;
+        }
+    }
+
+    private static void UpdateMask(byte[] table, int device, int vk, bool isUp)
+    {
+        if (device < 1 || device >= table.Length)
+            return;
+
+        int bit = ModifierBit(vk);
+        if (bit == 0)
+            return;
+
+        if (isUp)
+            table[device] = (byte)(table[device] & ~bit);
+        else
+            table[device] = (byte)(table[device] | bit);
+    }
+
+    private static bool HasAnyMask(byte[] table, int mask)
+    {
+        for (int i = 1; i < table.Length; i++)
+        {
+            if ((table[i] & mask) != 0)
+                return true;
+        }
+        return false;
+    }
+
+    private static int ModifierBit(int vk)
+    {
+        if (vk == InterceptionBackend.VkLControl || vk == 0x11)
+            return ModLCtrl;
+        if (vk == InterceptionBackend.VkRControl)
+            return ModRCtrl;
+        if (vk == InterceptionBackend.VkLMenu || vk == 0x12)
+            return ModLAlt;
+        if (vk == InterceptionBackend.VkRMenu)
+            return ModRAlt;
+        return 0;
     }
 }

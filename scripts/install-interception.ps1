@@ -1,4 +1,4 @@
-# 可选组件：安装 Interception 键盘过滤驱动，并复制 64 位 interception.dll。
+﻿# 可选组件：安装 Interception 键盘过滤驱动，并复制 64 位 interception.dll。
 #
 # 用法（管理员 PowerShell / 终端）：
 #   .\scripts\install-interception.ps1 -DriverZipDir "D:\Downloads\Interception"
@@ -29,7 +29,10 @@ function Find-InterceptionRoot {
 
     $candidates = New-Object System.Collections.Generic.List[string]
     if ($Hint -ne '') {
-        $candidates.Add((Resolve-Path -LiteralPath $Hint -ErrorAction SilentlyContinue))
+        $resolved = Resolve-Path -LiteralPath $Hint -ErrorAction SilentlyContinue
+        if ($null -ne $resolved) {
+            $candidates.Add($resolved.Path)
+        }
     }
 
     $downloads = Join-Path $env:USERPROFILE 'Downloads'

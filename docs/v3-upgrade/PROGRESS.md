@@ -197,3 +197,17 @@
 - **产物**：`dist\KeyboardLock.exe` `349,696 B` / `3.1.0.0`；SHA256 `CAA776C7BB62C966D92E4FAF79409CC94AAF67378B87EF7C26B72F7C7534615F`。
 - **文档**：`README.md` 已更新为双后端对外说明与 `v3.1.0` 更新日志，全文无内部开发代号；`assets\screenshot.png` / `screenshot-locked.png` 已替换为 100% 免驱动真实形态；临时 `tests\snapshots\` 已清理。
 - **桌面同步**：停止旧 `3.0.1.0` 进程后，将最终 exe 复制到 `E:\AgentWorkspace\_shared\tools\keyboardlock\KeyboardLock.exe`，复核源/目标均为 `349,696 B`、`3.1.0.0`、SHA256 `CAA776C7…4615F`，逐字节一致。
+
+---
+
+### v3.1.0 独立代码复核与帧率加固（最终收口）
+
+- **P1（已修）**：`InterceptionBackend.ProcessStroke` 取消 `|| IsControlOrAlt(vk)` 无条件透传，被锁键盘上的 `Ctrl` / `Alt` 按 `KeyFilter` 策略正常拦截；新增 `InterceptionSasTracker` 以设备×左右键位掩码分别记录物理按住态与已放行态，仅在任意物理键盘触发 `Ctrl + Alt + Del` 时按需临时补发未放行的 `LCtrl` / `LAlt` `DOWN`，并在 `Delete` 抬起或修饰键提前松开时对称释放 `KEYUP`。
+- **P1（已修）**：把 `RIDEV_DEVNOTIFY` 热插拔监听从 `WH_KEYBOARD_LL` 专用窗口迁入主窗体 `KeyboardLockForm`（`OnHandleCreated` 注册、`WndProc` 接 `WM_INPUT_DEVICE_CHANGE` 后台刷新 `RawDeviceManager` 并调用 `KeyboardHook.InvalidateDeviceKinds()`、`OnFormClosing` 注销），解决 Interception 模式下不感知外接键盘热插拔的问题，并精简 `KeyboardHook.cs` 冗余消息窗。
+- **P2（已修）**：`InterceptionBackend` 从普通桌面切入安全桌面（锁屏 / UAC）瞬间调用 `filter.ResetHeld()` 与 `sasTracker.Reset()` 清理残余按住状态；`scripts\install-interception.ps1` 显式提取 `(Resolve-Path).Path` 并判空；同步修正 `README.md` v3.1.0 安全描述。
+- **帧率与分配优化**：`AluDialPainter` 新增 `RenderDiscShadowBitmap` 预渲染圆形投影缓存、改用 `g.FillEllipse` 悬停着色与 `[ThreadStatic]` 复用 `ColorMatrix`；`AluPanelRenderer` 将恒定标题「键盘锁」合入 `BuildStaticCache` 并对 1:1 预渲染位图启用 `NearestNeighbor` 合成，`PerfBenchTests` 加 `/optimize+`。
+- **最终源码全量实测**：
+  - 双构建：`build.ps1` 与 `dotnet build -c Release` 均 **0 警告 0 错误**。
+  - 9 组回归：`KeyFilter 50` / `AppSettings 12` / `ProbeWatchdog 11` / `RawDevice 23` / `Hook 集成 SKIPPED(headless/UIPI)` / `Render 23` / `PerfBench` 全绿（432×462 动态帧 `avg=2.171ms p95=3.612ms`、OSD `p95=2.011ms`、静态重建 `57.70ms`）/ `Leak` 480 次循环 `gdi=18->18 user=14->14` / `InterceptionTests 14`（新增 `X11–X14` 修饰键阻塞、左右掩码、SAS 按需补发、孤立释放与安全桌面 Reset）。
+  - 最终完整压测（`run-stress.ps1 --all`）：100 万按键 `48.3ns/event` 残留 `0/0/0`；UI 帧 `avg=1.316ms p95=2.057ms`；7 天等效压测 `148.4s`，`frame avg=1.430ms p95=2.315ms`，`gdi_delta=0 user_delta=0`，`heap_growth=+0.03%`，`private_drift=+0.12%`。
+- **最终产物与同步**：`dist\KeyboardLock.exe` 与 `E:\AgentWorkspace\_shared\tools\keyboardlock\KeyboardLock.exe` 均为 **`350,720 B` / `3.1.0.0`**，SHA256 `02AF67A5676CCADDEA587C761CD5F3F135EC5A9A32FAA72114B2E64C2C6ABA08`（同步前已停止旧进程 `21516`）。

@@ -32,7 +32,6 @@ internal static class KeyboardHook
 
     private const uint WM_QUIT = 0x0012;
     private const uint WM_TIMER = 0x0113;
-    private const uint WM_INPUT_DEVICE_CHANGE = 0x00FE;
     private const uint WM_APP_RESET = 0x800A;
     private const uint WM_APP_PROBE = 0x800B;
     private const uint PM_NOREMOVE = 0x0000;
@@ -45,12 +44,6 @@ internal static class KeyboardHook
     private const uint KEYEVENTF_KEYUP = 0x0002;
     private const int ExtendedInfoOffset = 16; // KBDLLHOOKSTRUCT.dwExtraInfo
     private const uint DESKTOP_SWITCHDESKTOP = 0x0100;
-
-    private const uint RIDEV_REMOVE = 0x00000001;
-    private const uint RIDEV_DEVNOTIFY = 0x00002000;
-    private const ushort HID_USAGE_PAGE_GENERIC = 0x01;
-    private const ushort HID_USAGE_GENERIC_KEYBOARD = 0x06;
-    private static readonly IntPtr HWND_MESSAGE = new IntPtr(-3);
 
     private static readonly IntPtr ProbeMagic = new IntPtr(unchecked((int)0x4B4C5F50)); // "KL_P"
     private static readonly int InputSize = Marshal.SizeOf(typeof(INPUT));
@@ -113,32 +106,6 @@ internal static class KeyboardHook
         public INPUTUNION u;
     }
 
-    [StructLayout(LayoutKind.Sequential, CharSet = CharSet.Unicode)]
-    private struct WNDCLASS
-    {
-        public uint style;
-        public IntPtr lpfnWndProc;
-        public int cbClsExtra;
-        public int cbWndExtra;
-        public IntPtr hInstance;
-        public IntPtr hIcon;
-        public IntPtr hCursor;
-        public IntPtr hbrBackground;
-        public string lpszMenuName;
-        public string lpszClassName;
-    }
-
-    [StructLayout(LayoutKind.Sequential)]
-    private struct RAWINPUTDEVICE
-    {
-        public ushort usUsagePage;
-        public ushort usUsage;
-        public uint dwFlags;
-        public IntPtr hwndTarget;
-    }
-
-    private delegate IntPtr WndProcDelegate(IntPtr hWnd, uint msg, IntPtr wParam, IntPtr lParam);
-
     [DllImport("user32.dll", SetLastError = true)]
     private static extern IntPtr SetWindowsHookEx(int idHook, LowLevelKeyboardProc lpfn, IntPtr hMod, uint dwThreadId);
 
@@ -175,25 +142,6 @@ internal static class KeyboardHook
     [DllImport("user32.dll", CharSet = CharSet.Unicode)]
     private static extern bool GetUserObjectInformationW(IntPtr hObj, int nIndex, StringBuilder pvInfo, int nLength, out int lpnLengthNeeded);
 
-    [DllImport("user32.dll", SetLastError = true)]
-    private static extern bool RegisterRawInputDevices(ref RAWINPUTDEVICE pRawInputDevices, uint uiNumDevices, uint cbSize);
-
-    [DllImport("user32.dll", CharSet = CharSet.Unicode, SetLastError = true)]
-    private static extern ushort RegisterClassW(ref WNDCLASS lpWndClass);
-
-    [DllImport("user32.dll", CharSet = CharSet.Unicode)]
-    private static extern bool UnregisterClassW(string lpClassName, IntPtr hInstance);
-
-    [DllImport("user32.dll", CharSet = CharSet.Unicode, SetLastError = true)]
-    private static extern IntPtr CreateWindowExW(uint dwExStyle, string lpClassName, string lpWindowName,
-        uint dwStyle, int x, int y, int nWidth, int nHeight, IntPtr hWndParent, IntPtr hMenu, IntPtr hInstance, IntPtr lpParam);
-
-    [DllImport("user32.dll")]
-    private static extern bool DestroyWindow(IntPtr hWnd);
-
-    [DllImport("user32.dll", CharSet = CharSet.Unicode)]
-    private static extern IntPtr DefWindowProcW(IntPtr hWnd, uint msg, IntPtr wParam, IntPtr lParam);
-
     [DllImport("kernel32.dll")]
     private static extern uint GetCurrentThreadId();
 
@@ -225,14 +173,6 @@ internal static class KeyboardHook
     private static int scopeValue; // LockPolicy.LockScope，默认 0 = AllKeyboards
     private static int activeBackend; // InputBackendKind
 
-    // 设备通知消息窗：只注册 RIDEV_DEVNOTIFY 接收热插拔事件，不接收 WM_INPUT 键盘数据。
-    // 免驱动模式无法按设备分流，因此不需要原始输入包。
-    private static readonly WndProcDelegate rawWndProc = RawWindowProc;
-    private static readonly string rawClassName = "KeyboardLockRawInputMsg";
-    private static IntPtr rawHwnd;
-    private static int deviceNotifyRegistered;
-    private static int deviceChangePending;
-
     /// <summary>当前激活的输入后端（Interception 或免驱动低级钩子）。</summary>
     public static InputBackendKind ActiveBackend
     {
@@ -250,9 +190,6 @@ internal static class KeyboardHook
     {
         get { return ActiveBackend == InputBackendKind.Interception; }
     }
-
-    /// <summary>设备增减（热插拔）。在钩子线程上触发，订阅方应立刻转到后台线程刷新拓扑。</summary>
-    public static event Action DeviceListChanged;
 
     /// <summary>用户按下 Ctrl+Alt+U 切换了锁定状态。注意：在钩子线程上触发，订阅方需自行封送回 UI 线程。</summary>
     public static event Action HotkeyToggled;
@@ -446,7 +383,6 @@ internal static class KeyboardHook
                         // 调用方已超时放弃：不触碰任何静态状态，自行卸载句柄收尾，避免污染后续新一轮钩子。
                         if (h != IntPtr.Zero)
                             UnhookWindowsHookEx(h);
-                        ReleaseDeviceNotifyWindow();
                         return;
                     }
 
@@ -457,7 +393,6 @@ internal static class KeyboardHook
                         filter.ResetHeld();
                         watchdog = new ProbeWatchdog();
                         probeTicksSinceSend = 0;
-                        CreateDeviceNotifyWindow();
                         ok = true;
                     }
                     else
@@ -490,11 +425,7 @@ internal static class KeyboardHook
                     {
                         while (GetMessage(out msg, IntPtr.Zero, 0, 0) > 0)
                         {
-                            if (msg.message == WM_INPUT_DEVICE_CHANGE)
-                            {
-                                OnDeviceListChanged();
-                            }
-                            else if (msg.message == WM_APP_RESET)
+                            if (msg.message == WM_APP_RESET)
                             {
                                 filter.ResetHeld();
                             }
@@ -515,7 +446,6 @@ internal static class KeyboardHook
                     finally
                     {
                         KillThreadTimers();
-                        ReleaseDeviceNotifyWindow();
 
                         IntPtr owned = Interlocked.CompareExchange(ref hookId, IntPtr.Zero, h);
                         if (owned == h)
@@ -816,118 +746,6 @@ internal static class KeyboardHook
     private static void RaiseProbeFaulted()
     {
         Action handler = ProbeFaulted;
-        if (handler == null)
-            return;
-        try
-        {
-            handler();
-        }
-        catch
-        {
-        }
-    }
-
-    /// <summary>
-    /// 在钩子线程上创建 HWND_MESSAGE 纯消息窗，只注册 RIDEV_DEVNOTIFY 接收键盘热插拔通知。
-    /// 不注册 RIDEV_INPUTSINK：免驱动模式不解析任何 WM_INPUT 数据包，也绝不猜测按键来源设备。
-    /// </summary>
-    private static void CreateDeviceNotifyWindow()
-    {
-        try
-        {
-            IntPtr instance = GetModuleHandle(null);
-            WNDCLASS wc = new WNDCLASS();
-            wc.style = 0;
-            wc.lpfnWndProc = Marshal.GetFunctionPointerForDelegate(rawWndProc);
-            wc.hInstance = instance;
-            wc.lpszClassName = rawClassName;
-
-            ushort atom = RegisterClassW(ref wc);
-            // 1410 = ERROR_CLASS_ALREADY_EXISTS：上一次线程异常退出留下的同名类，仍可直接建窗。
-            if (atom == 0 && Marshal.GetLastWin32Error() != 1410)
-                return;
-
-            IntPtr window = CreateWindowExW(
-                0, rawClassName, string.Empty, 0,
-                0, 0, 0, 0,
-                HWND_MESSAGE, IntPtr.Zero, instance, IntPtr.Zero);
-            if (window == IntPtr.Zero)
-                return;
-
-            Volatile.Write(ref rawHwnd, window);
-
-            RAWINPUTDEVICE device = new RAWINPUTDEVICE();
-            device.usUsagePage = HID_USAGE_PAGE_GENERIC;
-            device.usUsage = HID_USAGE_GENERIC_KEYBOARD;
-            device.dwFlags = RIDEV_DEVNOTIFY;
-            device.hwndTarget = window;
-
-            bool registered = RegisterRawInputDevices(
-                ref device, 1, (uint)Marshal.SizeOf(typeof(RAWINPUTDEVICE)));
-            Volatile.Write(ref deviceNotifyRegistered, registered ? 1 : 0);
-        }
-        catch (Exception)
-        {
-            Volatile.Write(ref deviceNotifyRegistered, 0);
-        }
-    }
-
-    /// <summary>注销设备变更通知并销毁消息窗。只在钩子线程退出路径调用。</summary>
-    private static void ReleaseDeviceNotifyWindow()
-    {
-        try
-        {
-            if (Volatile.Read(ref rawHwnd) != IntPtr.Zero)
-            {
-                if (Volatile.Read(ref deviceNotifyRegistered) != 0)
-                {
-                    RAWINPUTDEVICE remove = new RAWINPUTDEVICE();
-                    remove.usUsagePage = HID_USAGE_PAGE_GENERIC;
-                    remove.usUsage = HID_USAGE_GENERIC_KEYBOARD;
-                    remove.dwFlags = RIDEV_REMOVE;
-                    remove.hwndTarget = IntPtr.Zero;
-                    RegisterRawInputDevices(ref remove, 1, (uint)Marshal.SizeOf(typeof(RAWINPUTDEVICE)));
-                    Volatile.Write(ref deviceNotifyRegistered, 0);
-                }
-
-                IntPtr window = Volatile.Read(ref rawHwnd);
-                Volatile.Write(ref rawHwnd, IntPtr.Zero);
-                DestroyWindow(window);
-            }
-
-            UnregisterClassW(rawClassName, GetModuleHandle(null));
-        }
-        catch (Exception)
-        {
-            Volatile.Write(ref rawHwnd, IntPtr.Zero);
-            Volatile.Write(ref deviceNotifyRegistered, 0);
-        }
-    }
-
-    /// <summary>窗口过程：只处理设备增减通知；其余消息一律交还系统。</summary>
-    private static IntPtr RawWindowProc(IntPtr hWnd, uint msg, IntPtr wParam, IntPtr lParam)
-    {
-        try
-        {
-            if (msg == WM_INPUT_DEVICE_CHANGE)
-            {
-                if (Interlocked.Exchange(ref deviceChangePending, 1) == 0)
-                    OnDeviceListChanged();
-                return IntPtr.Zero;
-            }
-        }
-        catch (Exception)
-        {
-        }
-
-        return DefWindowProcW(hWnd, msg, wParam, lParam);
-    }
-
-    private static void OnDeviceListChanged()
-    {
-        Interlocked.Exchange(ref deviceChangePending, 0);
-        InterceptionBackend.InvalidateDeviceKinds();
-        Action handler = DeviceListChanged;
         if (handler == null)
             return;
         try
